@@ -47,6 +47,10 @@ class AmpedMidiController(private val context: Context) {
     val customProfiles = store.customProfiles
     val recoveries = store.recoveries
     val cabinetPrefs = store.cabinetPrefs
+    val setlists = store.setlists
+    val guitars = store.guitars
+    /** The guitar whose offsets go on top of every preset loaded; null for none. */
+    val activeGuitar = MutableStateFlow<String?>(null)
     /** The factory library, for curves and the lab. */
     val factory: FactoryProfiles get() = profiles
     /** Cabinets shipped with the app beyond the factory ones, fitted from licensed IRs or designed. */
@@ -92,7 +96,17 @@ class AmpedMidiController(private val context: Context) {
     fun connectToAmp() {
         if (running.get()) { refresh(); return }
         val d = manager.deviceList.values.firstOrNull { it.vendorId == AmpedProtocol.VID && it.productId == AmpedProtocol.PID }
-        if (d == null) { mutable.update { it.copy(status = T("AMPED 3 non collegata · serve un cavo dati OTG", "AMPED 3 not connected · needs a USB data cable")) }; return }
+        if (d == null) {
+            val other = manager.deviceList.values.firstOrNull { it.vendorId == AmpedProtocol.VID }
+            if (other != null) {
+                // AMPED 1 and 2 share the vendor but not the protocol: say so and keep what is needed to add them
+                log("Blackstar non supportata: PID %04x, %s, %d interfacce".format(other.productId, other.productName ?: "?", other.interfaceCount))
+                mutable.update { it.copy(status = T("Pedaliera Blackstar riconosciuta (PID %04x) ma non ancora supportata: esporta la diagnostica e inviala".format(other.productId),
+                    "Blackstar unit found (PID %04x) but not supported yet: export the diagnostics and send them".format(other.productId))) }
+                return
+            }
+            mutable.update { it.copy(status = T("AMPED 3 non collegata · serve un cavo dati OTG", "AMPED 3 not connected · needs a USB data cable")) }; return
+        }
         deviceId = d.deviceId
         if (manager.hasPermission(d)) open(d) else {
             mutable.update { it.copy(status = T("Autorizza l’accesso USB ad AMPED 3", "Allow USB access to AMPED 3")) }
@@ -208,9 +222,68 @@ class AmpedMidiController(private val context: Context) {
         if (refused.isNotEmpty()) throw NotAccepted(T("La pedaliera non ha accettato ${refused.joinToString()}", "The pedal did not accept ${refused.joinToString()}"))
     }
     fun refresh() = enqueue("Sincronizzazione…", false) { }
-    fun setParameter(cab: Boolean, offset: Int, value: Int) = enqueue("Aggiornamento…",
-        afterSync = { if (cab) requireAccepted(emptyMap(), mapOf(offset to value)) else requireAccepted(mapOf(offset to value), emptyMap()) }) {
-        write(AmpedProtocol.parameter(cab, offset, value))
+    fun setParameter(cab: Boolean, offset: Int, value: Int) {
+        val before = (if (cab) state.value.cab else state.value.amp).getOrNull(offset) ?: -1
+        enqueue("Aggiornamento…",
+            afterSync = { if (cab) requireAccepted(emptyMap(), mapOf(offset to value)) else requireAccepted(mapOf(offset to value), emptyMap()) }) {
+            write(AmpedProtocol.parameter(cab, offset, value))
+            if (before in 0..255 && before != value) history.update { (it + Change(cab, offset, before, value)).takeLast(50) }
+        }
+    }
+
+    // --- undo and snapshots ---------------------------------------------------------------
+
+    /** One knob move, with the value it replaced. */
+    data class Change(val cab: Boolean, val offset: Int, val before: Int, val after: Int)
+    /** Knob moves made in this session, oldest first; cleared when a whole sound is loaded. */
+    val history = MutableStateFlow<List<Change>>(emptyList())
+
+    /** Puts back the value the last knob move replaced. Only knobs: a cabinet or preset load
+     *  clears the history, because its coefficients cannot be read back to be undone. */
+    fun undo() {
+        val last = history.value.lastOrNull() ?: return
+        enqueue(T("Annulla…", "Undo…"), afterSync = {
+            if (last.cab) requireAccepted(emptyMap(), mapOf(last.offset to last.before)) else requireAccepted(mapOf(last.offset to last.before), emptyMap())
+        }) {
+            write(AmpedProtocol.parameter(last.cab, last.offset, last.before))
+            history.update { it.dropLast(1) }
+        }
+    }
+
+    /** Two quick memories of the whole sound, A and B, to compare while tweaking. In memory only. */
+    val snapshots = MutableStateFlow<Map<String, LocalPreset>>(emptyMap())
+
+    fun takeSnapshot(label: String) {
+        val s = state.value
+        if (!s.synced) return
+        val dsp = liveProfile?.takeIf { listOf(it.getInt("cab"), it.getInt("mic"), it.getInt("axis")) == s.cab.take(3) }
+        snapshots.update { it + (label to LocalPreset("snap-$label", label, s.amp, s.cab, 0, dsp?.toString())) }
+    }
+
+    /**
+     * Writes the snapshot's knobs back. Its coefficients are sent only when they are known and differ
+     * from what is loaded: a snapshot of an unknown custom cabinet restores the knobs and leaves the
+     * cabinet alone rather than replacing it with the factory one of the same index.
+     */
+    fun recallSnapshot(label: String) {
+        val p = snapshots.value[label] ?: return
+        val ampOffsets = listOf(0,1,2,3,4,5,6,7,8,22,24,25,26,27,28,33)
+        val dsp = p.dsp?.let { JSONObject(it) }
+        if (dsp != null && refusesPayload(dsp)) return
+        enqueue(T("Richiamo istantanea $label…", "Recalling snapshot $label…"), afterSync = {
+            requireAccepted(ampOffsets.associateWith { p.amp[it] }, AmpedProtocol.cabPresetOffsets.associateWith { p.cab[it] })
+        }) {
+            for (i in ampOffsets) write(AmpedProtocol.parameter(false, i, p.amp[i]))
+            val status = (state.value.amp[AmpedProtocol.AMP_STATUS] and AmpedProtocol.AMP_BOOST_BIT.inv()) or (p.amp[AmpedProtocol.AMP_STATUS] and AmpedProtocol.AMP_BOOST_BIT)
+            write(AmpedProtocol.parameter(false, AmpedProtocol.AMP_STATUS, status))
+            if (dsp != null && liveProfile?.toString() != dsp.toString()) {
+                write(AmpedProtocol.parameter(true, AmpedProtocol.CAB_CABINET_LEVEL, 0))
+                transfer(dsp)
+            }
+            for (i in AmpedProtocol.cabPresetOffsets) write(AmpedProtocol.parameter(true, i, p.cab[i]))
+            levelApplied = 0
+            history.value = emptyList()
+        }
     }
     fun recallCab(slot: Int) = enqueue("Cambio CabRig…") {
         require(slot in 1..3)
@@ -372,16 +445,20 @@ class AmpedMidiController(private val context: Context) {
             ::write, ::readReport, ::receive, { running.get() })
         liveProfile = JSONObject(p.toString())
     }
-    @Synchronized fun saveLocal(name: String) {
+    @Synchronized fun saveLocal(name: String, folder: String = "") {
         val s = state.value
         if (!s.synced || s.busy || name.isBlank()) return
         val dsp = liveProfile?.takeIf { listOf(it.getInt("cab"),it.getInt("mic"),it.getInt("axis")) == s.cab.take(3) } ?: run {
             mutable.update { it.copy(status = "Profilo DSP attuale sconosciuto: applica una cassa o un custom prima di salvare il preset locale") }; return
         }
-        val preset = LocalPreset(System.currentTimeMillis().toString(), name.trim().take(60), s.amp, s.cab, s.ampSlot, dsp.toString())
+        val preset = LocalPreset(System.currentTimeMillis().toString(), name.trim().take(60), s.amp, s.cab, s.ampSlot, dsp.toString(), folder = folder.trim().take(40))
         runCatching { store.addPreset(preset) }.onFailure { e -> mutable.update { it.copy(status = "Salvataggio locale fallito: ${e.message}") } }
     }
-    fun applyLocal(p: LocalPreset) {
+    fun applyLocal(original: LocalPreset) {
+        val guitar = guitars.value.firstOrNull { it.id == activeGuitar.value }
+        val p = if (guitar == null) original else original.copy(
+            amp = original.amp.toMutableList().also { a -> guitar.ampChanges(original.amp).forEach { (o, v) -> a[o] = v } },
+            cab = original.cab.toMutableList().also { c -> guitar.cabChanges(original.cab).forEach { (o, v) -> c[o] = v } })
         val coeff = p.dsp?.let { JSONObject(it) } ?: profiles.find(p.cab[0],p.cab[1],p.cab[2]) ?: return
         if (p.scope != "amp" && refusesPayload(coeff)) return
         val ampOffsets = listOf(0,1,2,3,4,5,6,7,8,22,24,25,26,27,28,33)
@@ -405,12 +482,62 @@ class AmpedMidiController(private val context: Context) {
                 for (i in AmpedProtocol.cabPresetOffsets) write(AmpedProtocol.parameter(true,i,p.cab[i]))
                 levelApplied = 0
             }
+            history.value = emptyList()
+            currentPreset.value = original.id
+        }
+    }
+    /** The local preset loaded last, for the stage screen. */
+    val currentPreset = MutableStateFlow<String?>(null)
+
+    fun deletePreset(id: String) = runCatching { store.deletePreset(id) }.onFailure { e -> mutable.update { it.copy(status = e.message ?: "") } }
+    fun undoDeletePreset() = runCatching { store.undoDelete() }.getOrDefault(false)
+    fun updatePreset(id: String, name: String, folder: String, notes: String) = runCatching {
+        store.updatePreset(id) { it.copy(name = name.trim().take(60).ifBlank { it.name }, folder = folder.trim().take(40), notes = notes.take(500)) }
+    }.onFailure { e -> mutable.update { it.copy(status = e.message ?: "") } }
+    fun saveSetlists(list: List<Setlist>) = runCatching { store.saveSetlists(list) }
+    fun saveGuitars(list: List<GuitarProfile>) = runCatching { store.saveGuitars(list) }
+
+    /**
+     * Exchanges two AMP slots. The pedal stores its live state, so each half loads one slot's stored
+     * values live and saves them into the other, with the usual backup read first and the readback
+     * check after. Both originals are on disk before the first write.
+     */
+    fun swapAmpSlots(a: Int, b: Int) {
+        if (a == b || a !in 1..3 || b !in 1..3) return
+        enqueue(T("Scambio AMP $a ↔ $b…", "Swapping AMP $a ↔ $b…")) {
+            val storedA = readStored(false, a); val storedB = readStored(false, b)
+            val nameA = state.value.ampNames[a] ?: "AMP $a"; val nameB = state.value.ampNames[b] ?: "AMP $b"
+            store.writeBackup("backup-before-swap", JSONObject().put("kind", "amp").put("slots", JSONArray(listOf(a, b)))
+                .put("storedA", JSONObject(storedA as Map<*, *>)).put("storedB", JSONObject(storedB as Map<*, *>)))
+            fun liveFrom(stored: Map<String, String>): List<Int> {
+                val bytes = AmpedProtocol.decodeHex(stored.getValue("21:15")).map { it.toInt() and 255 }
+                val live = state.value.amp.toMutableList()
+                AmpedProtocol.ampStoredOffsets.forEach { (byte, offset) -> live[offset] = bytes[byte] }
+                return live
+            }
+            fun moveInto(slot: Int, live: List<Int>, name: String) {
+                write(AmpedProtocol.packet(2, 0x11, slot, 0)); syncNow()
+                for (o in AmpedProtocol.ampStoredOffsets.values) write(AmpedProtocol.parameter(false, o, live[o]))
+                syncNow()
+                val snapshot = state.value.amp
+                write(AmpedProtocol.saveAmpPacket(slot, snapshot))
+                write(AmpedProtocol.saveNamePacket(false, slot, name))
+                var verified = false
+                val deadline = System.currentTimeMillis() + 4000
+                while (!verified && System.currentTimeMillis() < deadline) verified = Recovery.verifyAmp(readStored(false, slot), name, snapshot)
+                check(verified) { T("Slot $slot non verificato: il backup è salvato", "Slot $slot not verified: the backup is saved") }
+                mutable.update { it.copy(ampNames = it.ampNames + (slot to name)) }
+            }
+            moveInto(b, liveFrom(storedA), nameA)
+            moveInto(a, liveFrom(storedB), nameB)
+            log("AMP $a e $b scambiati e verificati")
         }
     }
     /** Stato dimostrativo per ispezionare l'interfaccia senza pedaliera, ad esempio su emulatore.
      *  Non e' inventato: sono i byte letti dall'AMPED 3 il 21 settembre 2026, cassa 4x12 Classic UK
-     *  con microfono a nastro 160 fuori asse. Si attiva solo in build di debug. */
+     *  con microfono a nastro 160 fuori asse. Nessun comando parte: senza USB aperta enqueue non fa nulla. */
     fun enableDemo() {
+        if (running.get()) return
         val amp = listOf(104, 60, 58, 43, 81, 51, 76, 55, 65, 110, 102, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         val cab = listOf(20, 5, 1, 77, 31, 0, 0, 45, 127, 0, 1, 98, 0, 127, 156, 0, 0, 143, 0, 0, 24, 176, 30, 0, 0, 133, 1, 134, 17, 0, 0, 88, 93, 0, 0, 78, 127, 0, 1, 113, 0, 127, 122, 0, 127, 161, 0, 0, 0, 161, 127, 0, 0, 140, 1, 109, 1, 71, 0, 0, 1, 0, 0, 0, 0, 105, 1, 96, 0, 0, 89, 0, 0, 123, 0, 0, 0, 155, 0, 0, 0, 157, 1, 95)
         mutable.update {
@@ -418,7 +545,7 @@ class AmpedMidiController(private val context: Context) {
                 amp = amp, cab = cab, ampSlot = 1, cabSlot = 3,
                 ampNames = mapOf(1 to "Clean", 2 to "New American Jesus", 3 to "New American Jesus"),
                 cabNames = mapOf(1 to "Balanced 4x12", 2 to "Modern USA", 3 to "USA Combo"),
-                logs = it.logs)
+                logs = it.logs, demo = true)
         }
     }
 
@@ -472,7 +599,34 @@ class AmpedMidiController(private val context: Context) {
 
     /** A cabinet from the lab: blend, shape, or both. */
     fun design(recipe: Recipe, name: String) {
-        compute(T("Costruzione della cassa…", "Building the cabinet…")) { IrConversion.design(recipe, name, profiles) }
+        compute(T("Costruzione della cassa…", "Building the cabinet…")) { IrConversion.design(recipe, name, profiles, ::sourceValues) }
+    }
+
+    // --- every cabinet the app knows, under one key -----------------------------------------
+
+    /** Coefficients for a factory key, "lib:<id>" or "custom:<id>". */
+    fun sourceValues(key: String): FloatArray = when {
+        key.startsWith("lib:") -> builtin.firstOrNull { "lib:${it.id}" == key }?.let { com.example.amped3controller.dsp.CabProfile.decode(it.header, it.chunks) }
+        key.startsWith("custom:") -> customProfiles.value.firstOrNull { "custom:${it.id}" == key }?.let { com.example.amped3controller.dsp.CabProfile.decode(it.header, it.chunks) }
+        else -> profiles.values(key)
+    } ?: error(T("Cassa non trovata: $key", "Cabinet not found: $key"))
+
+    fun sourceName(key: String): String = when {
+        key.startsWith("lib:") -> builtin.firstOrNull { "lib:${it.id}" == key }?.name ?: key
+        key.startsWith("custom:") -> customProfiles.value.firstOrNull { "custom:${it.id}" == key }?.name ?: key
+        else -> FactoryProfiles.name(key)
+    }
+
+    private val curveCache = java.util.concurrent.ConcurrentHashMap<String, DoubleArray>()
+    fun sourceCurve(key: String): DoubleArray? = if (!key.startsWith("lib:") && !key.startsWith("custom:")) profiles.curve(key)
+        else curveCache[key] ?: runCatching { com.example.amped3controller.dsp.CabLab.curveDb(sourceValues(key)) }.getOrNull()?.also { curveCache[key] = it }
+
+    /** The closest cabinets to [target] among the 288 factory profiles, the shipped library and
+     *  the user's own, nearest first. Factory ones are compared on-axis and off, every microphone. */
+    fun similarEverywhere(target: DoubleArray, count: Int = 8, exclude: String? = null): List<Pair<String, Double>> {
+        val keys = profiles.keys.filter { it !in profiles.marginal } + builtin.map { "lib:${it.id}" } + customProfiles.value.map { "custom:${it.id}" }
+        return keys.asSequence().filter { it != exclude }.mapNotNull { k -> sourceCurve(k)?.let { k to com.example.amped3controller.dsp.CabLab.distanceDb(it, target) } }
+            .filter { it.second.isFinite() }.sortedBy { it.second }.take(count).toList()
     }
 
     /** Several WAVs in one go, each saved under its file name when it passes. Nothing is sent. */
@@ -488,8 +642,8 @@ class AmpedMidiController(private val context: Context) {
                     else {
                         val entry = CustomProfile(System.currentTimeMillis().toString() + report.size, source.removeSuffix(".wav").take(60),
                             System.currentTimeMillis(), source, c.templateKey, c.cab, c.mic, c.axis, c.header, c.chunks,
-                            c.errorDb, c.attenuatedDb, true)
-                        store.addCustom(entry)?.let { "✗ $source: $it" } ?: "✓ $source · %.2f dB · ${c.templateKey}".format(java.util.Locale.US, c.errorDb)
+                            c.errorDb, c.attenuatedDb, true, freePoles = c.freePoles)
+                        store.addCustom(entry)?.let { "✗ $source: $it" } ?: "✓ $source · %.2f dB · ${qualityLabel(c.quality)} · ${c.templateKey}".format(java.util.Locale.US, c.errorDb)
                     }
                 }, { e -> "✗ $source: ${e.message}" })
                 report += line
@@ -541,7 +695,7 @@ class AmpedMidiController(private val context: Context) {
         if (name.isBlank()) return
         val entry = CustomProfile(System.currentTimeMillis().toString(), name.trim().take(60),
             System.currentTimeMillis(), c.source, c.templateKey, c.cab, c.mic, c.axis,
-            c.header, c.chunks, c.errorDb, c.attenuatedDb, c.verdict.passed, c.recipe)
+            c.header, c.chunks, c.errorDb, c.attenuatedDb, c.verdict.passed, c.recipe, freePoles = c.freePoles)
         store.addCustom(entry)?.let { reason -> mutable.update { it.copy(status = reason) } }
     }
 
@@ -568,13 +722,25 @@ class AmpedMidiController(private val context: Context) {
             .put("name", name).put("at", System.currentTimeMillis()).toString() }
         mutable.update { it.copy(customLoaded = true, customName = name) }
     }
-    fun audition(custom: CustomProfile) {
+    /**
+     * Loads a profile into the live DSP for listening, at the minimum cabinet level. With [matchWith]
+     * the pair is levelled for a fair A/B: the louder of the two stays at the minimum and the
+     * quieter one is raised by the loudness difference, never more than that, so neither plays
+     * louder than the first listen would.
+     */
+    fun audition(custom: CustomProfile, matchWith: CustomProfile? = null) {
         if (!state.value.synced || state.value.busy || refuses(custom)) return
+        val level = if (matchWith == null) 0 else {
+            val own = LevelMatch.steps(correctionDb(custom)); val other = LevelMatch.steps(correctionDb(matchWith))
+            (own - minOf(own, other)).coerceIn(0, 40)
+        }
         enqueue("Prova del profilo…") {
             preserveAudition(state.value, custom.name)
             write(AmpedProtocol.parameter(true, AmpedProtocol.CAB_CABINET_LEVEL, 0))
             levelApplied = 0
             transfer(custom.transferJson())
+            if (level > 0) write(AmpedProtocol.parameter(true, AmpedProtocol.CAB_CABINET_LEVEL, level))
+            history.value = emptyList()
             mutable.update { it.copy(customLoaded = true, customName = custom.name) }
         }
     }
@@ -628,6 +794,81 @@ class AmpedMidiController(private val context: Context) {
         }
     }
 
+    // --- files and links from outside -----------------------------------------------------
+
+    /** Anything a picker or another app hands over: a library or profile file, an Architect
+     *  preset, or audio to convert. Returns a message, or null when the work went to the background. */
+    fun importAny(bytes: ByteArray, name: String): String? {
+        val head = bytes.take(64).toByteArray().toString(Charsets.UTF_8).trimStart()
+        return when {
+            bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() -> importZip(bytes)
+            head.startsWith("{") || head.startsWith("[") || head.startsWith("<") -> importData(bytes.toString(Charsets.UTF_8))
+            head.startsWith("surveyor://") -> importLink(bytes.toString(Charsets.UTF_8).trim())
+            else -> { convertIr(bytes, name, irOptions.value); null }
+        }
+    }
+
+    private fun importZip(bytes: ByteArray): String {
+        val files = runCatching { IrInput.unzip(bytes) }.getOrElse { return T("ZIP non leggibile: ${it.message}", "Cannot read that ZIP: ${it.message}") }
+        if (files.isEmpty()) return T("Nessuna IR nel file ZIP", "No impulse responses in that ZIP")
+        convertBatch(files, irOptions.value)
+        return T("${files.size} IR dal pacchetto in conversione", "Converting ${files.size} IRs from the pack")
+    }
+
+    /** A profile packed in a link, short enough for a QR code (see [ProfileLink]). */
+    fun shareLink(profile: CustomProfile): String = ProfileLink.encode(profile.exportJson())
+
+    fun importLink(link: String): String = runCatching { importData(ProfileLink.decode(link)) }
+        .getOrElse { T("Link non valido: ${it.message}", "Invalid link: ${it.message}") }
+
+    // --- audio the user brings: a reference for tone match, a dry track for the preview ---
+
+    class NamedAudio(val name: String, val audio: com.example.amped3controller.dsp.Audio)
+    val reference = MutableStateFlow<NamedAudio?>(null)
+    val referenceSource = MutableStateFlow<NamedAudio?>(null)
+    val dryTrack = MutableStateFlow<NamedAudio?>(null)
+
+    fun loadReference(bytes: ByteArray, name: String) { reference.value = NamedAudio(name, IrInput.decode(bytes)) }
+    fun loadReferenceSource(bytes: ByteArray, name: String) { referenceSource.value = NamedAudio(name, IrInput.decode(bytes)) }
+    fun loadDryTrack(bytes: ByteArray, name: String) { dryTrack.value = NamedAudio(name, IrInput.decode(bytes)) }
+
+    // --- preview on the phone ------------------------------------------------------------
+
+    val player = PreviewPlayer()
+    /** Sweep measurements: a real cabinet, or the pedal's line output against the model. */
+    val measure by lazy { Measure(context) }
+    private val amped by lazy { AudioPreview.amp(AudioPreview.riff()) }
+    /** Through the rough amp: the user's DI track when one is loaded, otherwise the built-in riff. */
+    private fun dryInput(): FloatArray = dryTrack.value?.let { AudioPreview.amp(AudioPreview.dry(it.audio)) } ?: amped
+
+    private fun renderAndPlay(label: String, ir: () -> DoubleArray) {
+        Thread {
+            runCatching { player.play(label, AudioPreview.fade(AudioPreview.render(dryInput(), ir()))) }
+                .onFailure { e -> mutable.update { it.copy(status = T("Anteprima non riuscita: ${e.message}", "Preview failed: ${e.message}")) } }
+        }.also { it.isDaemon = true; it.start() }
+    }
+
+    /** Any cabinet the app knows, by key (factory, "lib:", "custom:"). */
+    fun previewSource(key: String) = renderAndPlay(key) { AudioPreview.impulse(sourceValues(key)) }
+    fun previewProfile(p: CustomProfile) = renderAndPlay("custom:${p.id}") {
+        AudioPreview.impulse(com.example.amped3controller.dsp.CabProfile.decode(p.header, p.chunks) ?: error("unreadable profile"))
+    }
+    /** The candidate in the conversion card, as the pedal would model it. */
+    fun previewConversion() {
+        val k = conversion.value ?: return
+        renderAndPlay("conversion") { AudioPreview.impulse(com.example.amped3controller.dsp.CabProfile.decode(k.header, k.chunks) ?: error("unreadable profile")) }
+    }
+    /** The WAV it came from, minimum phase and trimmed like the fit saw it, for an honest A/B. */
+    fun previewOriginalIr() {
+        val (bytes, _) = lastIr ?: return
+        val options = irOptions.value
+        renderAndPlay("original") {
+            val audio = IrInput.decode(bytes, options.channel)
+            AudioPreview.resample(com.example.amped3controller.dsp.Fit.minimumPhase(com.example.amped3controller.dsp.Fit.prepare(audio, options.lengthMs)), audio.rate)
+        }
+    }
+    fun stopPreview() = player.stop()
+
     fun exportData(): String = store.export()
     fun importData(data: String): String = runCatching {
         check(!operation.active) { "Attendi la fine dell’operazione in corso" }
@@ -650,5 +891,5 @@ class AmpedMidiController(private val context: Context) {
         worker?.join(1500)
         mutable.update { it.copy(connected=false,synced=false,busy=false,status=T("AMPED 3 scollegata", "AMPED 3 disconnected")) }
     }
-    fun close() { disconnect(); if (registered) { context.unregisterReceiver(receiver); registered=false } }
+    fun close() { player.stop(); disconnect(); if (registered) { context.unregisterReceiver(receiver); registered=false } }
 }

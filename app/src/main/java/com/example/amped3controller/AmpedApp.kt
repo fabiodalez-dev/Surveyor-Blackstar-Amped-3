@@ -61,7 +61,12 @@ import kotlinx.coroutines.delay
 }
 
 /** What the screens can ask the activity to do: file pickers and document writers. */
-class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()->Unit={}, val importIrs:()->Unit={}, val exportProfile:(CustomProfile)->Unit={})
+class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()->Unit={}, val importIrs:()->Unit={}, val exportProfile:(CustomProfile)->Unit={},
+               val pickReference:()->Unit={}, val pickReferenceSource:()->Unit={}, val pickDryTrack:()->Unit={},
+               val share:(String, String)->Unit={ _, _ -> },
+               /** Runs the block once RECORD_AUDIO is granted, asking first if needed. */
+               val withMicrophone:(()->Unit)->Unit={ it() },
+               val saveWav:(ByteArray)->Unit={})
 
 @Composable fun AmpedApp(c:AmpedMidiController,notice:String,actions:UiActions){
     val onExport=actions.export; val onImport=actions.import
@@ -70,6 +75,7 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
     var tab by remember {mutableIntStateOf(0)}
     val titles=listOf(T("Amp","Amp"),T("CabRig","CabRig"),T("Preset","Preset"),T("Impostazioni","Settings"))
     var accensione by rememberSaveable { mutableStateOf(true) }
+    var stage by rememberSaveable { mutableStateOf<String?>(null) }   // "" = all presets, else a setlist id
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = Coal,
@@ -106,15 +112,16 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
             if(notice.isNotBlank())Text(notice,color=Red,fontSize=12.sp,modifier=Modifier.padding(16.dp))
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 when(tab){
-                    0->AmpPage(s,c)
-                    1->CabPage(s,c,actions)
-                    2->PresetsPage(s,c,presets,onExport,onImport)
+                    0->{ QuickBar(s,c); AmpPage(s,c) }
+                    1->{ QuickBar(s,c); CabPage(s,c,actions) }
+                    2->PresetsPage(s,c,presets,onExport,onImport) { stage = it ?: "" }
                     3->{
                         Heading(T("Impostazioni", "Settings"),T("Sistema e diagnostica", "System and Diagnostics"))
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 16.dp)) {
                             Text(T("Lingua dell'app:", "App Language:"), color=Color.White, modifier=Modifier.weight(1f))
-                            SegmentedButton(listOf("Italiano" to "it", "English" to "en"), lang) { lang = it }
+                            SegmentedButton(listOf("Italiano" to "it", "English" to "en"), lang) { AppPrefs.setLanguage(it) }
                         }
+                        SettingsExtras(s, c)
                         HorizontalDivider(Modifier.padding(bottom=12.dp),color=Panel)
                         Heading(T("Connessione", "Connection"),"USB HID · AMPED 3")
                         Text(T("Collega il telefono direttamente alla pedaliera con un cavo USB dati. Consenti l’accesso USB quando richiesto. I valori compaiono dopo la lettura della pedaliera.", "Connect your phone directly to the pedal using a USB data cable. Allow USB access when prompted. Values will appear after the pedal is read."),color=Muted)
@@ -129,6 +136,28 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
             }
         }
     }
+    stage?.let { id -> StageScreen(s, c, id.ifEmpty { null }) { stage = null } }
+    if (!accensione && !AppPrefs.onboarded) Onboarding(c) { AppPrefs.finishOnboarding() }
     if (accensione) Accensione { accensione = false }
     }
+}
+
+/** Settings that are not the language: demo, first-run guide, stage screen, footswitch. */
+@Composable internal fun SettingsExtras(s: AmpState, c: AmpedMidiController) {
+    Heading(T("Dal vivo", "Live"), T("Palco e pedale", "Stage and footswitch"))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = AppPrefs.keepScreenOn, onCheckedChange = { AppPrefs.changeKeepScreenOn(it) })
+        Text(T("Schermo sempre acceso nella modalità palco", "Keep the screen on in stage mode"))
+    }
+    Text(T("Pedale: un pedale Bluetooth che si presenta come tastiera (frecce, pagina su/giù, spazio) funziona senza configurazione. Un pedale MIDI (Bluetooth LE o USB) usa Program Change per scegliere il brano, CC 80 per avanti e CC 81 per indietro.",
+        "Footswitch: a Bluetooth pedal that pairs as a keyboard (arrows, page up/down, space) works without setup. A MIDI pedal (Bluetooth LE or USB) uses Program Change to pick a song, CC 80 for next and CC 81 for back."), color = Muted, fontSize = 12.sp)
+    if (Footswitch.lastEvent.isNotBlank()) Text(T("Ultimo segnale: ", "Last signal: ") + Footswitch.lastEvent, color = Muted, fontSize = 12.sp)
+    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Panel)
+    Heading(T("Senza pedaliera", "Without the pedal"), T("Demo e guida", "Demo and guide"))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { c.enableDemo() }, enabled = !s.connected || s.demo, modifier = Modifier.weight(1f)) { Text(T("Modalità demo", "Demo mode")) }
+        OutlinedButton(onClick = { AppPrefs.showOnboardingAgain() }, modifier = Modifier.weight(1f)) { Text(T("Rivedi la guida", "Show the guide")) }
+    }
+    Text(T("La demo mostra i valori reali letti da una AMPED 3: si può esplorare tutto, nulla viene inviato.", "The demo shows real values read from an AMPED 3: everything can be explored, nothing is sent."), color = Muted, fontSize = 12.sp)
+    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Panel)
 }

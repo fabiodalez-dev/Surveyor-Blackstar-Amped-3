@@ -65,6 +65,41 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
 
     @Synchronized fun addPreset(p: LocalPreset) = persistPresets(presetsMutable.value + p)
 
+    /** Deleting a preset keeps a copy of the list as it was, so a wrong tap is never final. */
+    @Synchronized fun deletePreset(id: String) {
+        if (presetsMutable.value.none { it.id == id }) return
+        Recovery.write(File(dir, "presets-before-delete-${System.currentTimeMillis()}.json"), JSONArray(presetsMutable.value.map { it.json() }).toString())
+        persistPresets(presetsMutable.value.filterNot { it.id == id })
+    }
+    /** Name, folder and notes; amp and cab values never change here. */
+    @Synchronized fun updatePreset(id: String, change: (LocalPreset) -> LocalPreset) =
+        persistPresets(presetsMutable.value.map { if (it.id == id) change(it).copy(id = it.id, amp = it.amp, cab = it.cab, dsp = it.dsp) else it })
+    /** Restores the list saved by the last delete. */
+    @Synchronized fun undoDelete(): Boolean {
+        val last = dir.listFiles().orEmpty().filter { it.name.startsWith("presets-before-delete-") }.maxByOrNull { it.name } ?: return false
+        persistPresets(LocalPreset.parseList(last.readText()))
+        last.delete()
+        return true
+    }
+
+    // --- setlists and guitars -------------------------------------------------------------
+
+    private val setlistFile = File(dir, "setlists.json")
+    private val guitarFile = File(dir, "guitars.json")
+    private val setlistMutable = MutableStateFlow(runCatching { if (setlistFile.exists()) Setlist.parseList(setlistFile.readText()) else emptyList() }.getOrDefault(emptyList()))
+    val setlists = setlistMutable.asStateFlow()
+    private val guitarMutable = MutableStateFlow(runCatching { if (guitarFile.exists()) GuitarProfile.parseList(guitarFile.readText()) else GuitarProfile.presets }.getOrDefault(GuitarProfile.presets))
+    val guitars = guitarMutable.asStateFlow()
+
+    @Synchronized fun saveSetlists(list: List<Setlist>) {
+        Recovery.write(setlistFile, JSONArray(list.map { it.json() }).toString())
+        setlistMutable.value = list
+    }
+    @Synchronized fun saveGuitars(list: List<GuitarProfile>) {
+        Recovery.write(guitarFile, JSONArray(list.map { it.json() }).toString())
+        guitarMutable.value = list
+    }
+
     @Synchronized private fun persistCustom(list: List<CustomProfile>) {
         Recovery.write(customFile, JSONArray(list.map { it.json() }).toString())
         customMutable.value = list
@@ -164,6 +199,8 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
         val root = JSONObject().put("format", "amped-usb-library-v2")
             .put("presets", JSONArray(presetsMutable.value.map { it.json() }))
             .put("customProfiles", JSONArray(customMutable.value.map { it.json() }))
+            .put("setlists", JSONArray(setlistMutable.value.map { it.json() }))
+            .put("guitars", JSONArray(guitarMutable.value.map { it.json() }))
             .put("hardwareBackups", backups)
         if (auditionFile.exists()) root.put("audition", JSONObject(auditionFile.readText()))
         return root.toString(2)
@@ -189,6 +226,8 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
         }
         persistCustom(customs)
         persistPresets(list)
+        runCatching { org.json.JSONObject(data).optJSONArray("setlists")?.let { saveSetlists((setlistMutable.value + Setlist.parseList(it.toString())).distinctBy { s -> s.id }) } }
+        runCatching { org.json.JSONObject(data).optJSONArray("guitars")?.let { saveGuitars((guitarMutable.value + GuitarProfile.parseList(it.toString())).distinctBy { g -> g.id }) } }
         refreshRecoveries()
         return "Importati ${archive.presets.size} preset, ${archive.custom.size} profili custom e ${archive.backups.size} backup; nessuna scrittura USB"
     }

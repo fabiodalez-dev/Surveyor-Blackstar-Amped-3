@@ -20,7 +20,7 @@ import java.util.Locale
  * a target response and fitted onto a factory pole bank; the result lands in the same card as a
  * converted WAV, with the same checks, and reaches the pedal only through the same audition.
  */
-@Composable internal fun CabLabSection(s: AmpState, c: AmpedMidiController) {
+@Composable internal fun CabLabSection(s: AmpState, c: AmpedMidiController, actions: UiActions = UiActions()) {
     val edit by c.labRecipe.collectAsState()
     val live = if (s.cab[0] in 0..23 && s.cab[1] in 0..5 && s.cab[2] in 0..1) FactoryProfiles.key(s.cab[0], s.cab[1], s.cab[2]) else "21:0:0"
     var a by remember(edit) { mutableStateOf(edit?.a ?: live) }
@@ -40,7 +40,8 @@ import java.util.Locale
 
     // quick starts: the classic studio moves, one tap each
     Text(T("Punti di partenza", "Starting points").uppercase(), color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
-    val (cab, mic, axis) = a.split(":").map { it.toInt() }
+    // the quick starts move microphone and axis, which only a factory cabinet has
+    val (cab, mic, axis) = (a.takeIf { Regex("""\d+:\d:\d""").matches(it) } ?: live).split(":").map { it.toInt() }
     FlowRowCompat {
         Chip(T("Mix di microfoni", "Mic blend"), preset == "mic") { preset = "mic"; blending = true; b = FactoryProfiles.key(cab, if (mic == 4) 0 else 4, axis); ratio = 60f; mode = CabLab.BlendMode.COMPLEX }
         Chip(T("Tra asse e fuori asse", "Between on and off axis"), preset == "axis") { preset = "axis"; blending = true; b = FactoryProfiles.key(cab, mic, 1 - axis); ratio = 50f; mode = CabLab.BlendMode.ENERGY }
@@ -50,13 +51,13 @@ import java.util.Locale
         Chip(T("Più aperta", "More open"), preset == "open") { preset = "open"; blending = false; shape = shape.copy(peakDb = 1.5, peakHz = 2500.0, highShelfDb = 1.0) }
     }
 
-    CabinetPicker(T("Cassa A", "Cabinet A"), a) { a = it }
+    SourcePicker(T("Cassa A", "Cabinet A"), a, c) { a = it }
     Row(Modifier.padding(top = 6.dp)) {
         Checkbox(checked = blending, onCheckedChange = { blending = it })
         Text(T("Mescola con una seconda cassa", "Mix with a second cabinet"), modifier = Modifier.padding(start = 4.dp, top = 12.dp))
     }
     if (blending) {
-        CabinetPicker(T("Cassa B", "Cabinet B"), b) { b = it }
+        SourcePicker(T("Cassa B", "Cabinet B"), b, c) { b = it }
         Text(T("Rapporto A / B · %d%% / %d%%".format(ratio.toInt(), 100 - ratio.toInt()), "Blend A / B · %d%% / %d%%".format(ratio.toInt(), 100 - ratio.toInt())), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         Slider(value = ratio, onValueChange = { ratio = it }, valueRange = 0f..100f, colors = SliderDefaults.colors(thumbColor = Red, activeTrackColor = Red))
         Choices(T("Modo", "Mode"), if (mode == CabLab.BlendMode.COMPLEX) 0 else 1,
@@ -74,11 +75,11 @@ import java.util.Locale
     LabFader(T("Taglia della cassa", "Box size"), 1 / shape.scale, 0.75, 1.35, { "×%.2f".format(Locale.US, it) }) { shape = shape.copy(scale = 1 / it) }
 
     val recipe = Recipe(a, if (blending) b else null, if (blending) ratio / 100.0 else 1.0, mode, shape, template)
-    val preview = remember(recipe) { runCatching { IrConversion.preview(recipe, c.factory) }.getOrNull() }
+    val preview = remember(recipe) { runCatching { IrConversion.preview(recipe, c.factory, c::sourceValues) }.getOrNull() }
     val curves = ArrayList<Curve>()
     preview?.let { curves += Curve(it, Red, T("risultato", "result")) }
-    curves += Curve(c.factory.curve(a), CurveColours[1], "A")
-    if (blending) curves += Curve(c.factory.curve(b), CurveColours[2], "B")
+    c.sourceCurve(a)?.let { curves += Curve(it, CurveColours[1], "A") }
+    if (blending) c.sourceCurve(b)?.let { curves += Curve(it, CurveColours[2], "B") }
     ResponseGraph(curves, caption = T("anteprima del bersaglio prima dell'adattamento; il profilo finale si vede nella scheda sotto", "target preview before the fit; the final profile appears in the card below"))
 
     Text(T("Banco di poli", "Pole bank").uppercase(), color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(top = 8.dp))
@@ -91,7 +92,36 @@ import java.util.Locale
         colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White)) {
         Text(T("Costruisci e controlla", "Build and check"))
     }
-    Text(recipe.describe { FactoryProfiles.name(it) }, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+    Text(recipe.describe { c.sourceName(it) }, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+    preview?.let { target ->
+        val near = remember(recipe) { c.similarEverywhere(target, 5) }
+        Text(T("Più vicine al risultato, in tutta la libreria: ", "Closest to the result, across the whole library: ") +
+            near.joinToString(" · ") { "%s (%.1f dB)".format(Locale.US, c.sourceName(it.first).take(26), it.second) }, color = Muted, fontSize = 11.sp)
+    }
+    ToneTools(s, c, actions, a, shape) { shape = it }
+}
+
+/** A cabinet from any of the three libraries: Blackstar's 288, the shipped ones, the user's own. */
+@Composable internal fun SourcePicker(label: String, key: String, c: AmpedMidiController, onPick: (String) -> Unit) {
+    val kind = when { key.startsWith("lib:") -> 1; key.startsWith("custom:") -> 2; else -> 0 }
+    val mine by c.customProfiles.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    FlowRowCompat {
+        Chip("Blackstar", kind == 0) { if (kind != 0) onPick("21:0:0") }
+        Chip(T("Incluse", "Shipped"), kind == 1) { if (kind != 1) c.builtin.firstOrNull()?.let { onPick("lib:${it.id}") } }
+        Chip(T("Mie", "Mine"), kind == 2) { if (kind != 2) mine.firstOrNull()?.let { onPick("custom:${it.id}") } }
+    }
+    if (kind == 0) CabinetPicker(label, key, onPick)
+    else Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(Panel, RoundedCornerShape(8.dp)).padding(10.dp)) {
+        Text(label.uppercase(), color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Box(Modifier.fillMaxWidth()) {
+            TextButton(onClick = { open = true }) { Text(c.sourceName(key), color = Paper) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                if (kind == 1) c.builtin.sortedBy { it.name.lowercase() }.forEach { l -> DropdownMenuItem(text = { Text(l.name) }, onClick = { onPick("lib:${l.id}"); open = false }) }
+                else mine.sortedBy { it.name.lowercase() }.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { onPick("custom:${p.id}"); open = false }) }
+            }
+        }
+    }
 }
 
 @Composable private fun LabFader(label: String, value: Double, min: Double, max: Double, format: (Double) -> String, onChange: (Double) -> Unit) {

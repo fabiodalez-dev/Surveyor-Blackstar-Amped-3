@@ -185,6 +185,42 @@ object CabLab {
         return sqrt(s / n)
     }
 
+    /**
+     * A curve on [GRID_HZ] smoothed to third octaves: the power average over plus or minus a sixth
+     * of an octave around each point. The ear resolves about a third of an octave, so a narrow notch
+     * the fit missed matters less than a broad shelf it got wrong, and smoothing first stops a few
+     * deep combs from dominating the score.
+     */
+    fun thirdOctave(curve: DoubleArray): DoubleArray {
+        require(curve.size == GRID_HZ.size)
+        val octave = DoubleArray(GRID_HZ.size) { ln(GRID_HZ[it]) / ln(2.0) }
+        return DoubleArray(curve.size) { i ->
+            var p = 0.0; var c = 0
+            for (j in curve.indices) if (Math.abs(octave[j] - octave[i]) <= 1.0 / 6 + 1e-9) { p += Math.pow(10.0, curve[j] / 10); c++ }
+            10 * Math.log10(max(p / c, 1e-24))
+        }
+    }
+
+    /** RMS difference between 60 Hz and 12 kHz of the third-octave smoothed curves, level removed:
+     *  the number to show a player, since it tracks what they hear better than [distanceDb]. */
+    fun thirdOctaveErrorDb(candidate: DoubleArray, target: DoubleArray): Double =
+        distanceDb(thirdOctave(candidate), thirdOctave(target))
+
+    /** How a conversion sounds against its source, in words. */
+    enum class Quality { EXCELLENT, GOOD, FAIR, POOR }
+
+    /**
+     * Thresholds on [thirdOctaveErrorDb]: under 0.8 dB EXCELLENT (about the just noticeable
+     * difference for a broad spectral change), under 1.3 dB GOOD, under 2.0 dB FAIR, POOR above.
+     */
+    fun quality(thirdOctaveDb: Double): Quality = when {
+        thirdOctaveDb.isNaN() -> Quality.POOR
+        thirdOctaveDb < 0.8 -> Quality.EXCELLENT
+        thirdOctaveDb < 1.3 -> Quality.GOOD
+        thirdOctaveDb < 2.0 -> Quality.FAIR
+        else -> Quality.POOR
+    }
+
     /** The same difference split into lows, mids and highs, so a conversion can say where it lost. */
     data class BandErrors(val lowDb: Double, val midDb: Double, val highDb: Double)
 
