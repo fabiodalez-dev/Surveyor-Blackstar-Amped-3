@@ -818,8 +818,18 @@ class AmpedMidiController(private val context: Context) {
     /** A profile packed in a link, short enough for a QR code (see [ProfileLink]). */
     fun shareLink(profile: CustomProfile): String = ProfileLink.encode(profile.exportJson())
 
-    fun importLink(link: String): String = runCatching { importData(ProfileLink.decode(link)) }
-        .getOrElse { T("Link non valido: ${it.message}", "Invalid link: ${it.message}") }
+    /** The cabinet profile inside a link, or null. Links come from outside the app (a web page, a
+     *  QR code), so they may carry one profile and nothing else: no archives, presets or backups. */
+    fun profileInLink(link: String): CustomProfile? = runCatching {
+        CustomProfile.parseExport(ProfileLink.decode(link))?.also { Recovery.validateProfile(it.transferJson()) }
+    }.getOrNull()
+
+    fun importLink(link: String): String {
+        val p = profileInLink(link) ?: return T("Link non valido o che non contiene un profilo cassa", "Invalid link, or not a cabinet profile")
+        if (operation.active) return T("Attendi la fine dell'operazione in corso", "Wait for the current operation to finish")
+        return store.importCustom(p)?.let { T("Importazione fallita: $it", "Import failed: $it") }
+            ?: T("Importato profilo cassa: ${p.name}; nessuna scrittura sulla pedaliera", "Imported cabinet profile: ${p.name}; nothing written to the pedal")
+    }
 
     // --- audio the user brings: a reference for tone match, a dry track for the preview ---
 

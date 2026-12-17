@@ -81,10 +81,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Files and links handed over by other apps: a WAV from a download, a shared profile, a QR link. */
+    /** What another app or a link wants to import, waiting for the user's yes. */
+    private class PendingImport(val description: String, val run: () -> Unit)
+    private var pendingImport by mutableStateOf<PendingImport?>(null)
+
+    private fun askLink(link: String) {
+        val p = controller.profileInLink(link) ?: run { notice = T("Link non valido o che non contiene un profilo cassa", "Invalid link, or not a cabinet profile"); return }
+        pendingImport = PendingImport(T("il profilo cassa \"${p.name}\" (da ${p.source})", "the cabinet profile \"${p.name}\" (from ${p.source})")) { notice = controller.importLink(link) }
+    }
+
+    // Everything here comes from outside the app, so nothing is imported until the user confirms.
     private fun receive(intent: Intent?) {
         intent ?: return
         val link = intent.data?.takeIf { it.scheme == "surveyor" }
-        if (link != null) { notice = controller.importLink(link.toString()); return }
+        if (link != null) { askLink(link.toString()); return }
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -93,15 +103,19 @@ class MainActivity : ComponentActivity() {
         }
         if (uri == null) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { intent.action == Intent.ACTION_SEND }?.let { text ->
-                notice = if (text.trim().startsWith("surveyor://")) controller.importLink(text.trim()) else controller.importData(text)
+                if (text.trim().startsWith("surveyor://")) askLink(text.trim())
+                else pendingImport = PendingImport(T("il testo condiviso (%d caratteri)", "the shared text (%d characters)").format(text.length)) { notice = controller.importData(text) }
             }
             return
         }
-        lifecycleScope.launch {
-            notice = runCatching {
-                val bytes = withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)!!.use { Recovery.readLimited(it, 32*1024*1024) } }
-                controller.importAny(bytes, displayName(uri)) ?: ""
-            }.getOrElse { it.message ?: "Import failed" }
+        val name = displayName(uri)
+        pendingImport = PendingImport(T("il file \"$name\"", "the file \"$name\"")) {
+            lifecycleScope.launch {
+                notice = runCatching {
+                    val bytes = withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)!!.use { Recovery.readLimited(it, 32*1024*1024) } }
+                    controller.importAny(bytes, name) ?: ""
+                }.getOrElse { it.message ?: "Import failed" }
+            }
         }
     }
 
@@ -168,6 +182,14 @@ class MainActivity : ComponentActivity() {
                     share={ text, subject -> share(text, subject) },
                     withMicrophone={ withMicrophone(it) },
                     saveWav={ bytes -> wavToSave = bytes; saveWav.launch("surveyor-misura.wav") }))
+                pendingImport?.let { p ->
+                    AlertDialog(onDismissRequest = { pendingImport = null },
+                        title = { Text(T("Importare?", "Import?")) },
+                        text = { Text(T("Un'altra app o un link vuole importare ${p.description} nella libreria del telefono. Non viene scritto nulla sulla pedaliera.",
+                            "Another app or a link wants to import ${p.description} into the phone's library. Nothing is written to the pedal.")) },
+                        confirmButton = { TextButton(onClick = { pendingImport = null; p.run() }) { Text(T("Importa", "Import")) } },
+                        dismissButton = { TextButton(onClick = { pendingImport = null }) { Text(T("Annulla", "Cancel")) } })
+                }
             }
         }
         val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
