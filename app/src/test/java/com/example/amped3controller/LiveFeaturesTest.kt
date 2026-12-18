@@ -1,6 +1,7 @@
 package com.example.amped3controller
 
 import com.example.amped3controller.dsp.CabLab
+import com.example.amped3controller.dsp.SafetyCheck
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -93,5 +94,15 @@ class LiveFeaturesTest {
         val at50 = cut[CabLab.GRID_HZ.indexOfFirst { it >= 50 }]
         assertTrue("low cut at 400 Hz should take 50 Hz down a lot, got $at50", at50 < -30)
         assertTrue(kotlin.math.abs(cut.last()) < 0.1)
+    }
+
+    @Test fun safetyReasonsFollowTheLanguage() {
+        val before = lang
+        try {
+            lang = "it"
+            assertEquals("i coefficienti non sono 65 valori finiti", SafetyCheck.verify(FloatArray(3)).summary)
+            lang = "en"
+            assertEquals("coefficients are not 65 finite values", SafetyCheck.verify(FloatArray(3)).summary)
+        } finally { lang = before }
     }
 }
