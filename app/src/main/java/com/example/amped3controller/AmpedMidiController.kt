@@ -97,6 +97,8 @@ class AmpedMidiController(private val context: Context) {
         if (running.get()) { refresh(); return }
         val d = manager.deviceList.values.firstOrNull { it.vendorId == AmpedProtocol.VID && it.productId == AmpedProtocol.PID }
         if (d == null) {
+            // in the demo there is nothing to sync: keep the demo instead of half-leaving it
+            if (state.value.demo) { mutable.update { it.copy(status = T("DEMO · nessuna AMPED 3 collegata", "DEMO · no AMPED 3 connected")) }; return }
             val other = manager.deviceList.values.firstOrNull { it.vendorId == AmpedProtocol.VID }
             if (other != null) {
                 // AMPED 1 and 2 share the vendor but not the protocol: say so and keep what is needed to add them
@@ -185,6 +187,7 @@ class AmpedMidiController(private val context: Context) {
     /** Reservation happens on the caller thread; unsolicited reports cannot release it.
      *  [afterSync] runs on the state read back after [action], to check what the pedal accepted. */
     private fun enqueue(label: String, requireSync: Boolean = true, afterSync: () -> Unit = {}, action: () -> Unit) {
+        if (state.value.demo && !running.get()) { mutable.update { it.copy(status = T("DEMO · nessuna pedaliera: niente inviato", "DEMO · no pedal: nothing sent")) }; return }
         if (!running.get() || (requireSync && !state.value.synced) || !operation.begin()) return
         mutable.update { it.copy(busy = true, status = label) }
         commands.offer {
@@ -464,6 +467,13 @@ class AmpedMidiController(private val context: Context) {
         val ampOffsets = listOf(0,1,2,3,4,5,6,7,8,22,24,25,26,27,28,33)
         val expectedAmp = if (p.scope != "cab") ampOffsets.associateWith { p.amp[it] } + (AmpedProtocol.AMP_STATUS to p.amp[AmpedProtocol.AMP_STATUS]) else emptyMap()
         val expectedCab = if (p.scope != "amp") AmpedProtocol.cabPresetOffsets.associateWith { p.cab[it] } else emptyMap()
+        if (state.value.demo) {
+            // no pedal: show the preset on screen so the stage view can be tried, and say nothing was sent
+            mutable.update { it.copy(amp = if (p.scope != "cab") p.amp else it.amp, cab = if (p.scope != "amp") p.cab else it.cab,
+                status = T("DEMO · ${p.name}: mostrato, niente inviato", "DEMO · ${p.name}: shown, nothing sent")) }
+            currentPreset.value = original.id
+            return
+        }
         enqueue("Caricamento ${p.name}…", afterSync = { requireAccepted(expectedAmp, expectedCab) }) {
             val originalAmp = state.value.amp
             if (p.scope != "cab" && p.ampSlot in 1..3) {
@@ -547,6 +557,8 @@ class AmpedMidiController(private val context: Context) {
                 cabNames = mapOf(1 to "Balanced 4x12", 2 to "Modern USA", 3 to "USA Combo"),
                 logs = it.logs, demo = true)
         }
+        // the demo cabinet is a factory one, so its DSP profile is known: presets, setlists and the stage view work too
+        liveProfile = profiles.find(cab[0], cab[1], cab[2])?.let { JSONObject(it.toString()) }
     }
 
     // --- impulse response conversion -----------------------------------------------------

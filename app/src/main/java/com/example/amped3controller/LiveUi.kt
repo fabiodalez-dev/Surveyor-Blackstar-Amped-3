@@ -8,6 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -46,12 +47,13 @@ import androidx.compose.ui.unit.sp
     val song = songs.getOrNull(index)
     val current by c.currentPreset.collectAsState()
     val loaded = song != null && current == song.presetId
-    Column(Modifier.fillMaxSize().background(Coal).padding(18.dp)) {
+    Column(Modifier.fillMaxSize().background(Coal).systemBarsPadding().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text((list?.name ?: T("Tutti i preset", "All presets")).uppercase(), color = Red, fontSize = 12.sp, letterSpacing = 1.6.sp, modifier = Modifier.weight(1f))
             Text(if (s.synced) "● LIVE" else "○ USB", color = if (s.synced) Red else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { AppPrefs.changeStageLocked(!locked) }) { Text(if (locked) "🔒" else "🔓") }
-            if (!locked) TextButton(onClick = onClose) { Text(T("Esci", "Exit")) }
+            // the slot stays when locked, so the lock never moves under a finger that then lands on Exit
+            TextButton(onClick = onClose, enabled = !locked, modifier = Modifier.alpha(if (locked) 0f else 1f)) { Text(T("Esci", "Exit")) }
         }
         Text("${if (songs.isEmpty()) 0 else index + 1} / ${songs.size}", color = Muted, fontSize = 16.sp)
         Spacer(Modifier.height(12.dp))

@@ -50,7 +50,7 @@ object IrConversion {
             if (options.channel > 0 && com.example.amped3controller.dsp.AudioFile.decode(bytes, 0) != null) T("Il file non ha quel canale", "The file has no such channel")
             else T("File audio non leggibile: servono WAV, AIFF o FLAC", "Cannot read that audio file: WAV, AIFF or FLAC needed"))
         val prepared = Fit.prepare(audio, options.lengthMs)
-        if (prepared.size < 64) error(T("La risposta e' troppo corta o silenziosa", "That impulse response is too short or silent"))
+        if (prepared.size < 64) error(T("La risposta è troppo corta o silenziosa", "That impulse response is too short or silent"))
         val ir = Fit.minimumPhase(prepared)
         val target = CabLab.curveDb(ir, audio.rate)
         val nearest = profiles.nearest(target, 3)

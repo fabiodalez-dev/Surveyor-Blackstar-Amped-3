@@ -128,7 +128,7 @@ import androidx.compose.ui.unit.sp
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(list.name, fontWeight=FontWeight.Bold)
-                    Text(T("${list.songs.size} brani", "${list.songs.size} songs"), color=Muted, fontSize=12.sp)
+                    Text(if (list.songs.size == 1) T("1 brano", "1 song") else T("${list.songs.size} brani", "${list.songs.size} songs"), color=Muted, fontSize=12.sp)
                 }
                 TextButton(onClick={ open = if (open == list.id) null else list.id }) { Text(if (open == list.id) T("Chiudi", "Close") else T("Modifica", "Edit")) }
                 Button(onClick={ onStage(list.id) }, enabled=list.songs.isNotEmpty(), colors=ButtonDefaults.buttonColors(containerColor=Red, contentColor=Color.White)) { Text(T("Palco", "Stage")) }

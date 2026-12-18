@@ -7,7 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -110,7 +110,7 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
                 TextButton(onClick={c.connectToAmp()},enabled=!s.busy){Text(if(s.connected)T("Sincronizza", "Sync") else T("Connetti", "Connect"))}
             }
             if(notice.isNotBlank())Text(notice,color=Red,fontSize=12.sp,modifier=Modifier.padding(16.dp))
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Column(Modifier.fillMaxSize().verticalScroll(remember(tab) { ScrollState(0) }).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 when(tab){
                     0->{ QuickBar(s,c); AmpPage(s,c) }
                     1->{ QuickBar(s,c); CabPage(s,c,actions) }

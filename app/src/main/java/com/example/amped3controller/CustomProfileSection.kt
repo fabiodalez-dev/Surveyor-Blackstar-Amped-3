@@ -32,12 +32,14 @@ import java.util.Locale
     val options by c.irOptions.collectAsState()
     val batch by c.batchReport.collectAsState()
     var name by remember { mutableStateOf("") }
+    // a new result proposes its own name (the lab's name or the file's), so it need not be typed twice
+    LaunchedEffect(conversion) { conversion?.let { name = it.source.substringBeforeLast('.').take(60) } }
     var scrivendo by remember { mutableStateOf<String?>(null) }
 
     CabLabSection(s, c, actions)
 
     Section(T("Profili da risposta all'impulso", "Profiles from an impulse response"))
-    Text(T("Sperimentale. La conversione tiene i poli di una cassa di fabbrica, quindi la stabilita' e' quella di un profilo di fabbrica. Il suono invece non e' garantito: nulla viene inviato se i controlli non passano.",
+    Text(T("Sperimentale. La conversione tiene i poli di una cassa di fabbrica, quindi la stabilità è quella di un profilo di fabbrica. Il suono invece non è garantito: nulla viene inviato se i controlli non passano.",
            "Experimental. The fit keeps the poles of a factory cabinet, so stability is that of a factory profile. The sound is not guaranteed: nothing is sent unless the checks pass."),
         color=Muted,fontSize=12.sp)
     if (s.customLoaded) {

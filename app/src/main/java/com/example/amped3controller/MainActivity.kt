@@ -134,11 +134,14 @@ class MainActivity : ComponentActivity() {
 
     private var afterMicrophone: (() -> Unit)? = null
     private val microphone=registerForActivityResult(ActivityResultContracts.RequestPermission()){ granted ->
-        if (granted) afterMicrophone?.invoke() else notice = T("Serve il permesso del microfono per misurare", "Measuring needs the microphone permission")
+        if (granted) { clearMicNotice(); afterMicrophone?.invoke() } else notice = micNotice()
         afterMicrophone = null
     }
+    private fun micNotice() = T("Serve il permesso del microfono per misurare. Se Android non lo chiede più, concedilo nelle impostazioni dell'app, alla voce Autorizzazioni.", "Measuring needs the microphone permission. If Android no longer asks, allow it in the app's settings, under Permissions.")
+    /** Once the microphone is allowed the old refusal no longer applies. */
+    private fun clearMicNotice() { if (notice == micNotice()) notice = "" }
     private fun withMicrophone(block: () -> Unit) {
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) block()
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) { clearMicNotice(); block() }
         else { afterMicrophone = block; microphone.launch(android.Manifest.permission.RECORD_AUDIO) }
     }
     private var wavToSave: ByteArray? = null
