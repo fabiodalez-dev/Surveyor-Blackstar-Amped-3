@@ -8,8 +8,9 @@ import org.json.JSONObject
  * again. A profile that only carries 65 numbers cannot say "60% of a 4x12 and 40% of a 2x12";
  * this can, and from it the same profile can be rebuilt.
  *
- * [a] and [b] are factory keys, "cab:mic:axis". [template] is the pole bank the fit uses; null
- * means the one the app picks.
+ * [a] and [b] are factory keys, "cab:mic:axis", a shipped cabinet "lib:<id>" or one of the user's
+ * own profiles "custom:<id>", so an imported IR can be blended and reshaped like a factory cabinet.
+ * [template] is the factory pole bank the fit uses; null means the one the app picks.
  */
 data class Recipe(
     val a: String,
@@ -47,7 +48,7 @@ data class Recipe(
         fun parse(o: JSONObject): Recipe {
             val sh = o.optJSONObject("shape") ?: JSONObject()
             val mode = runCatching { CabLab.BlendMode.valueOf(o.optString("mode", "COMPLEX")) }.getOrDefault(CabLab.BlendMode.COMPLEX)
-            fun key(s: String?): String? = s?.takeIf { Regex("""(1?\d|2[0-3]):[0-5]:[01]""").matches(it) }
+            fun key(s: String?): String? = s?.takeIf { SOURCE.matches(it) }
             val a = key(o.optString("a")) ?: throw IllegalArgumentException("recipe without a source")
             return Recipe(a, key(o.optString("b", "")), o.optDouble("ratioA", 1.0).coerceIn(0.0, 1.0), mode,
                 CabLab.Shape(
@@ -57,8 +58,10 @@ data class Recipe(
                     sh.optDouble("peakHz", 1000.0).coerceIn(60.0, 10000.0), sh.optDouble("peakDb", 0.0).coerceIn(-12.0, 12.0),
                     sh.optDouble("peakOct", 1.0).coerceIn(0.2, 3.0),
                     sh.optDouble("scale", 1.0).coerceIn(0.7, 1.4)),
-                key(o.optString("template", "")))
+                o.optString("template", "").takeIf { FACTORY.matches(it) || it == IrOptions.AUTO })
         }
+        private val FACTORY = Regex("""(1?\d|2[0-3]):[0-5]:[01]""")
+        val SOURCE = Regex("""(1?\d|2[0-3]):[0-5]:[01]|lib:[A-Za-z0-9._-]{1,80}|custom:[A-Za-z0-9._:-]{1,100}""")
     }
 }
 
@@ -67,8 +70,12 @@ data class IrOptions(
     /** [com.example.amped3controller.dsp.Wav.MIX], or a channel index. */
     val channel: Int = 0,
     val lengthMs: Int = com.example.amped3controller.dsp.Fit.MAX_MS,
-    /** A factory key to fit on; null takes the loaded cabinet, [AUTO] tries the nearest three. */
-    val template: String? = null
+    /** A factory key to fit on; null takes the loaded cabinet, [AUTO] tries the nearest three.
+     *  AUTO is the default: on 150 IRs it cut the median error from 2.4 to 2.1 dB against the loaded cabinet. */
+    val template: String? = AUTO,
+    /** Lets the fit move the poles too ("high fidelity"): closer to the WAV, but the poles are no
+     *  longer a factory bank, so it is opt-in and checked against the envelope without a template. */
+    val freePoles: Boolean = false
 ) {
     companion object { const val AUTO = "auto" }
 }

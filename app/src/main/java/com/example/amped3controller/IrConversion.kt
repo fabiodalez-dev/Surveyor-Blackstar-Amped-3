@@ -4,7 +4,6 @@ import com.example.amped3controller.dsp.CabLab
 import com.example.amped3controller.dsp.CabProfile
 import com.example.amped3controller.dsp.Fit
 import com.example.amped3controller.dsp.SafetyCheck
-import com.example.amped3controller.dsp.Wav
 
 /** A fitted candidate waiting for the user to decide: audition it, save it, or drop it. */
 class Conversion(
@@ -22,8 +21,22 @@ class Conversion(
     val nearest: List<Pair<String, Double>>,
     /** Present when the profile was designed rather than imported. */
     val recipe: Recipe? = null,
-    val options: IrOptions? = null
-)
+    val options: IrOptions? = null,
+    /** The poles were moved off the factory bank (high fidelity). */
+    val freePoles: Boolean = false
+) {
+    /** Error after third-octave smoothing, closer to what is heard than [errorDb]. */
+    val thirdOctaveDb: Double by lazy {
+        CabProfile.decode(header, chunks)?.let { CabLab.thirdOctaveErrorDb(CabLab.curveDb(it), targetCurve) } ?: Double.NaN
+    }
+    val quality: CabLab.Quality get() = CabLab.quality(thirdOctaveDb)
+}
+
+/** The rating in words, for the card and the list. */
+fun qualityLabel(q: CabLab.Quality): String = when (q) {
+    CabLab.Quality.EXCELLENT -> T("ottima", "excellent"); CabLab.Quality.GOOD -> T("buona", "good")
+    CabLab.Quality.FAIR -> T("discreta", "fair"); CabLab.Quality.POOR -> T("scarsa", "poor")
+}
 
 object IrConversion {
     /**
@@ -33,25 +46,28 @@ object IrConversion {
      */
     fun convert(bytes: ByteArray, source: String, liveCab: List<Int>, profiles: FactoryProfiles,
                 options: IrOptions = IrOptions()): Conversion {
-        val audio = Wav.decode(bytes, options.channel) ?: error(
-            if (options.channel > 0) T("Il file non ha quel canale", "The file has no such channel")
-            else T("File WAV non leggibile", "Cannot read that WAV file"))
+        val audio = com.example.amped3controller.dsp.AudioFile.decode(bytes, options.channel) ?: error(
+            if (options.channel > 0 && com.example.amped3controller.dsp.AudioFile.decode(bytes, 0) != null) T("Il file non ha quel canale", "The file has no such channel")
+            else T("File audio non leggibile: servono WAV, AIFF o FLAC", "Cannot read that audio file: WAV, AIFF or FLAC needed"))
         val prepared = Fit.prepare(audio, options.lengthMs)
-        if (prepared.size < 64) error(T("La risposta e' troppo corta o silenziosa", "That impulse response is too short or silent"))
+        if (prepared.size < 64) error(T("La risposta è troppo corta o silenziosa", "That impulse response is too short or silent"))
         val ir = Fit.minimumPhase(prepared)
         val target = CabLab.curveDb(ir, audio.rate)
         val nearest = profiles.nearest(target, 3)
         val candidates = templateCandidates(options.template, liveCab, nearest, profiles)
-        val (key, fitted) = bestFit(candidates, ir, audio.rate, profiles)
+        val (key, fixed) = bestFit(candidates, ir, audio.rate, profiles)
+        // high fidelity starts from the best factory bank and moves the poles; it falls back to that fit
+        val fitted = if (options.freePoles) Fit.fitFreePoles(profiles.values(key), ir, audio.rate) else fixed
         return finish(key, fitted, source, audio.rate, audio.channels,
             (prepared.size * 1000.0 / audio.rate).toInt(), prepared.size < audio.samples.size,
             target, nearest, profiles, options = options)
     }
 
     /** A cabinet built from the factory library: a blend, a tone shape, or both, then fitted. */
-    fun design(recipe: Recipe, source: String, profiles: FactoryProfiles): Conversion {
-        val a = profiles.values(recipe.a)
-        val mixed: DoubleArray = if (recipe.isBlend) CabLab.blend(a, profiles.values(recipe.b!!), recipe.ratioA, recipe.mode)
+    fun design(recipe: Recipe, source: String, profiles: FactoryProfiles,
+               resolve: (String) -> FloatArray = { profiles.values(it) }): Conversion {
+        val a = resolve(recipe.a)
+        val mixed: DoubleArray = if (recipe.isBlend) CabLab.blend(a, resolve(recipe.b!!), recipe.ratioA, recipe.mode)
             else CabProfile.impulse(a, CabLab.N)
         val shaped = if (recipe.shape.isIdentity) mixed else {
             // shaping works on the magnitude of whatever the blend produced
@@ -65,7 +81,8 @@ object IrConversion {
         val rate = CabProfile.SAMPLE_RATE
         val target = CabLab.curveDb(ir, rate)
         val nearest = profiles.nearest(target, 3)
-        val preferred = recipe.template ?: recipe.a
+        // a user or shipped cabinet carries no factory key of its own: the nearest factory banks are tried
+        val preferred = recipe.template ?: recipe.a.takeIf { profiles.find(it) != null } ?: IrOptions.AUTO
         val candidates = templateCandidates(preferred, listOf(-1, -1, -1), nearest, profiles)
         val (key, fitted) = bestFit(candidates, ir, rate, profiles)
         return finish(key, fitted, source, rate, 1, (ir.size * 1000.0 / rate).toInt(), false,
@@ -73,10 +90,10 @@ object IrConversion {
     }
 
     /** The target response a recipe produces, before any fit: what the lab draws while you move faders. */
-    fun preview(recipe: Recipe, profiles: FactoryProfiles): DoubleArray {
-        val a = profiles.values(recipe.a)
+    fun preview(recipe: Recipe, profiles: FactoryProfiles, resolve: (String) -> FloatArray = { profiles.values(it) }): DoubleArray {
+        val a = resolve(recipe.a)
         val mag = if (recipe.isBlend) {
-            val b = profiles.values(recipe.b!!)
+            val b = resolve(recipe.b!!)
             val ma = CabLab.magnitudeBins(a); val mb = CabLab.magnitudeBins(b)
             when (recipe.mode) {
                 CabLab.BlendMode.ENERGY -> DoubleArray(CabLab.BINS) { kotlin.math.sqrt(recipe.ratioA * ma[it] * ma[it] + (1 - recipe.ratioA) * mb[it] * mb[it]) }
@@ -125,6 +142,6 @@ object IrConversion {
         return Conversion(encoded.first, encoded.second, key, header, profiles.chunks(key),
             json.getInt("cab"), json.getInt("mic"), json.getInt("axis"), source,
             rate, channels, usedMs, truncated, fitted.errorDb, fitted.attenuatedDb, fitted.verdict,
-            target, CabLab.bandErrors(CabLab.curveDb(fitted.values), target), nearest, recipe, options)
+            target, CabLab.bandErrors(CabLab.curveDb(fitted.values), target), nearest, recipe, options, fitted.freePoles)
     }
 }

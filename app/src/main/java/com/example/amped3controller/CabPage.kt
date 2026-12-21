@@ -131,7 +131,11 @@ import java.util.Locale
             "Cabinet level for this choice: %+.1f dB from yours. Louder cabinets are turned down, none is turned up; applies from the next load.").format(Locale.US, LevelMatch.steps(correction) * 24.0 / 127.0)
         else T("Spento: le casse brillanti suonano fino a circa 6 dB più forti di quelle scure.", "Off: bright cabinets sound up to about 6 dB louder than dark ones."),
         color = Muted, fontSize = 11.sp)
-    Button(onClick={c.chooseCab(cabinet,mic,axis)},enabled=s.synced&&!s.busy,modifier=Modifier.fillMaxWidth().testTag("apply-cabinet")){Text(T("Applica profilo DSP", "Load DSP profile"))}
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick={c.previewSource(selectedKey)}, modifier=Modifier.weight(1f)) { Text(T("▶ Ascolta sul telefono", "▶ Hear on the phone"), fontSize=12.sp) }
+        Button(onClick={c.chooseCab(cabinet,mic,axis)},enabled=s.synced&&!s.busy,modifier=Modifier.weight(1f).testTag("apply-cabinet")){Text(T("Applica profilo DSP", "Load DSP profile"))}
+    }
+    PreviewSourceBar(c, actions)
     if (!s.synced) Text(T("Collega AMPED 3 via USB OTG e premi Connetti per applicare il profilo scelto.", "Connect the AMPED 3 over USB OTG and tap Connect to load the chosen profile."), color=Muted, fontSize=12.sp)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -164,6 +168,13 @@ import java.util.Locale
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly) { listOf("Low" to 70,"Low mids" to 73,"High mids" to 77,"High" to 81).forEach {(label,index)->
         if (s.cab.getOrNull(74) != 1) Parameter(label,s.cab[index],255,s.synced&&!s.busy,{"%+.1f dB".format(Locale.US,AmpedProtocol.eqDb(it))},bipolar=true){c.setParameter(true,index,it)}
     } }
+    // cabinet, EQ and cuts together: the curve of what actually leaves the CabRig
+    if (s.synced && s.cab[0] in 0..23 && s.cab[1] in 0..5 && s.cab[2] in 0..1) {
+        val loadedKey = FactoryProfiles.key(s.cab[0], s.cab[1], s.cab[2])
+        val base = if (s.customLoaded) null else c.factory.curve(loadedKey)
+        base?.let { ResponseGraph(listOf(Curve(ChainCurve.total(it, s.cab), Red, T("cassa + EQ + filtri", "cabinet + EQ + cuts")), Curve(it, CurveColours[1], T("solo cassa", "cabinet only"), 1.2f)),
+            caption = T("curva complessiva: le frequenze di EQ e filtri sono nominali, non misurate", "overall curve: EQ and cut frequencies are nominal, not measured")) }
+    }
     Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Livello Cassa", "Cabinet Level"), s.cab.getOrNull(AmpedProtocol.CAB_CABINET_LEVEL) ?: 0, 127, s.synced && !s.busy, format = { "%+.1f dB".format(java.util.Locale.US, AmpedProtocol.levelDb(it)) }, bipolar = true) { c.setParameter(true, AmpedProtocol.CAB_CABINET_LEVEL, it) } }
 
     Section(T("Stanza (Room)", "Room"))

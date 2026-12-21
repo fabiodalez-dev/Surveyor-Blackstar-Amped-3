@@ -1,5 +1,6 @@
 package com.example.amped3controller.dsp
 
+import com.example.amped3controller.T
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.exp
@@ -49,7 +50,7 @@ object SafetyCheck {
     )
 
     data class Verdict(val passed: Boolean, val failures: List<String>, val metrics: Metrics?) {
-        val summary: String get() = if (passed) "safe to load" else failures.joinToString("; ")
+        val summary: String get() = if (passed) T("sicuro da caricare", "safe to load") else failures.joinToString("; ")
     }
 
     /**
@@ -60,23 +61,23 @@ object SafetyCheck {
     fun verify(values: FloatArray, template: FloatArray? = null): Verdict {
         val bad = ArrayList<String>()
         if (values.size != CabProfile.VALUES || !values.all { it.isFinite() })
-            return Verdict(false, listOf("coefficients are not 65 finite values"), null)
+            return Verdict(false, listOf(T("i coefficienti non sono 65 valori finiti", "coefficients are not 65 finite values")), null)
 
         var coefficientAbsMax = 0.0
         for (i in 0 until CabProfile.VALUES) {
             val x = abs(values[i].toDouble())
             if (x > coefficientAbsMax) coefficientAbsMax = x
         }
-        if (coefficientAbsMax > COEFFICIENT_ABS_MAX) bad += "coefficient magnitude %.1f over %.0f".format(coefficientAbsMax, COEFFICIENT_ABS_MAX)
+        if (coefficientAbsMax > COEFFICIENT_ABS_MAX) bad += T("ampiezza dei coefficienti %.1f, oltre il limite di %.0f", "coefficient magnitude %.1f over %.0f").format(coefficientAbsMax, COEFFICIENT_ABS_MAX)
         for (s in 0 until CabProfile.SECTIONS) {
             val a1 = values[3 + 4 * s].toDouble(); val a2 = values[4 + 4 * s].toDouble()
-            if (abs(a1) >= 2.0 || a2 <= 0.0 || a2 >= 1.0) bad += "section $s has poles outside the unit circle"
+            if (abs(a1) >= 2.0 || a2 <= 0.0 || a2 >= 1.0) bad += T("la sezione $s ha poli fuori dal cerchio unitario", "section $s has poles outside the unit circle")
         }
-        if (template != null && !CabProfile.samePoleBank(values, template)) bad += "pole bank differs from the template"
+        if (template != null && !CabProfile.samePoleBank(values, template)) bad += T("il banco di poli è diverso da quello della cassa di partenza", "pole bank differs from the template")
 
         val (dcMargin, nyMargin) = CabProfile.poleMargins(values)
-        if (dcMargin < POLE_DC_MARGIN_MIN) bad += "a pole sits on or beside z=1 (margin %.3g)".format(dcMargin)
-        if (nyMargin < POLE_NYQUIST_MARGIN_MIN) bad += "a pole sits beside z=-1 (margin %.3g)".format(nyMargin)
+        if (dcMargin < POLE_DC_MARGIN_MIN) bad += T("un polo è su z=1 o troppo vicino (margine %.3g)", "a pole sits on or beside z=1 (margin %.3g)").format(dcMargin)
+        if (nyMargin < POLE_NYQUIST_MARGIN_MIN) bad += T("un polo è troppo vicino a z=-1 (margine %.3g)", "a pole sits beside z=-1 (margin %.3g)").format(nyMargin)
 
         // frequency response on a log grid, plus the exact values at the ends
         var peak = 0.0; var peakHz = 0.0
@@ -95,11 +96,11 @@ object SafetyCheck {
         val hz20Db = CabProfile.db(CabProfile.magnitudeAtHz(values, 20.0))
         val hz20kDb = CabProfile.db(CabProfile.magnitudeAtHz(values, 20000.0))
         val nyquistDb = CabProfile.db(nyquist)
-        if (peakDb > PEAK_DB_MAX) bad += "peak gain %.1f dB over %.1f".format(peakDb, PEAK_DB_MAX)
-        if (dcDb > DC_DB_MAX) bad += "DC gain %.1f dB over %.1f".format(dcDb, DC_DB_MAX)
-        if (hz20Db > HZ20_DB_MAX) bad += "20 Hz gain %.1f dB over %.1f".format(hz20Db, HZ20_DB_MAX)
-        if (hz20kDb > HZ20K_DB_MAX) bad += "20 kHz gain %.1f dB over %.1f".format(hz20kDb, HZ20K_DB_MAX)
-        if (nyquistDb > NYQUIST_DB_MAX) bad += "Nyquist gain %.1f dB over %.1f".format(nyquistDb, NYQUIST_DB_MAX)
+        if (peakDb > PEAK_DB_MAX) bad += T("guadagno di picco %.1f dB, oltre il limite di %.1f", "peak gain %.1f dB over %.1f").format(peakDb, PEAK_DB_MAX)
+        if (dcDb > DC_DB_MAX) bad += T("guadagno a 0 Hz (continua) %.1f dB, oltre il limite di %.1f", "DC gain %.1f dB over %.1f").format(dcDb, DC_DB_MAX)
+        if (hz20Db > HZ20_DB_MAX) bad += T("guadagno a 20 Hz %.1f dB, oltre il limite di %.1f", "20 Hz gain %.1f dB over %.1f").format(hz20Db, HZ20_DB_MAX)
+        if (hz20kDb > HZ20K_DB_MAX) bad += T("guadagno a 20 kHz %.1f dB, oltre il limite di %.1f", "20 kHz gain %.1f dB over %.1f").format(hz20kDb, HZ20K_DB_MAX)
+        if (nyquistDb > NYQUIST_DB_MAX) bad += T("guadagno alla frequenza di Nyquist %.1f dB, oltre il limite di %.1f", "Nyquist gain %.1f dB over %.1f").format(nyquistDb, NYQUIST_DB_MAX)
 
         // a section that peaks far above the total means the sections are cancelling each other,
         // which is fragile: it survives coefficient quantisation but not necessarily the
@@ -117,8 +118,8 @@ object SafetyCheck {
             sectionPeakDb = maxOf(sectionPeakDb, CabProfile.db(p))
         }
         val sumOverPeakDb = CabProfile.db(sectionSum) - peakDb
-        if (sectionPeakDb > SECTION_PEAK_DB_MAX) bad += "a section peaks at %.1f dB over %.0f".format(sectionPeakDb, SECTION_PEAK_DB_MAX)
-        if (sumOverPeakDb > SECTION_SUM_OVER_PEAK_DB_MAX) bad += "sections cancel by %.1f dB over %.0f".format(sumOverPeakDb, SECTION_SUM_OVER_PEAK_DB_MAX)
+        if (sectionPeakDb > SECTION_PEAK_DB_MAX) bad += T("una sezione arriva a %.1f dB, oltre il limite di %.0f", "a section peaks at %.1f dB over %.0f").format(sectionPeakDb, SECTION_PEAK_DB_MAX)
+        if (sumOverPeakDb > SECTION_SUM_OVER_PEAK_DB_MAX) bad += T("le sezioni si compensano di %.1f dB, oltre il limite di %.0f", "sections cancel by %.1f dB over %.0f").format(sumOverPeakDb, SECTION_SUM_OVER_PEAK_DB_MAX)
 
         // impulse response: worst-case gain, loudness, ringing, and non-decay
         val seconds = 2.0
@@ -133,18 +134,18 @@ object SafetyCheck {
         var tail = 0.0
         for (i in (CabProfile.SAMPLE_RATE * 0.1).toInt() until n) tail += h[i] * h[i]
         val tailDb = CabProfile.db(sqrt(tail))
-        if (irPeak > IR_PEAK_MAX) bad += "impulse peak %.3f over %.3f".format(irPeak, IR_PEAK_MAX)
-        if (l1 > IR_L1_MAX) bad += "worst-case gain %.2f over %.2f".format(l1, IR_L1_MAX)
-        if (energy > IR_ENERGY_MAX) bad += "energy %.4f over %.4f".format(energy, IR_ENERGY_MAX)
-        if (t60 > T60_SECONDS_MAX) bad += "rings for %.0f ms over %.0f".format(t60 * 1000, T60_SECONDS_MAX * 1000)
-        if (tailDb > TAIL_100MS_DB_MAX) bad += "tail after 100 ms at %.0f dB over %.0f".format(tailDb, TAIL_100MS_DB_MAX)
+        if (irPeak > IR_PEAK_MAX) bad += T("picco della risposta all'impulso %.3f, oltre il limite di %.3f", "impulse peak %.3f over %.3f").format(irPeak, IR_PEAK_MAX)
+        if (l1 > IR_L1_MAX) bad += T("guadagno nel caso peggiore %.2f, oltre il limite di %.2f", "worst-case gain %.2f over %.2f").format(l1, IR_L1_MAX)
+        if (energy > IR_ENERGY_MAX) bad += T("energia %.4f, oltre il limite di %.4f", "energy %.4f over %.4f").format(energy, IR_ENERGY_MAX)
+        if (t60 > T60_SECONDS_MAX) bad += T("risuona per %.0f ms, oltre il limite di %.0f", "rings for %.0f ms over %.0f").format(t60 * 1000, T60_SECONDS_MAX * 1000)
+        if (tailDb > TAIL_100MS_DB_MAX) bad += T("coda dopo 100 ms a %.0f dB, oltre il limite di %.0f", "tail after 100 ms at %.0f dB over %.0f").format(tailDb, TAIL_100MS_DB_MAX)
 
         // the same recursion in float32: catches cancellations the state precision cannot hold
         val h32 = CabProfile.impulseFloat(values, n)
         var drift = 0.0
         for (i in 0 until n) drift = maxOf(drift, abs(h32[i] - h[i]))
         val driftDb = CabProfile.db(drift / maxOf(irPeak, 1e-12))
-        if (driftDb > FLOAT32_DRIFT_DB_MAX) bad += "float32 drift %.0f dB over %.0f".format(driftDb, FLOAT32_DRIFT_DB_MAX)
+        if (driftDb > FLOAT32_DRIFT_DB_MAX) bad += T("deriva in float32 %.0f dB, oltre il limite di %.0f", "float32 drift %.0f dB over %.0f").format(driftDb, FLOAT32_DRIFT_DB_MAX)
 
         return Verdict(bad.isEmpty(), bad, Metrics(peakDb, peakHz, dcDb, hz20Db, hz20kDb, nyquistDb,
             sectionPeakDb, sumOverPeakDb, irPeak, l1, energy, t60, tailDb, driftDb,

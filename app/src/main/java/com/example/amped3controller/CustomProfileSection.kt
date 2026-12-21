@@ -32,12 +32,14 @@ import java.util.Locale
     val options by c.irOptions.collectAsState()
     val batch by c.batchReport.collectAsState()
     var name by remember { mutableStateOf("") }
+    // a new result proposes its own name (the lab's name or the file's), so it need not be typed twice
+    LaunchedEffect(conversion) { conversion?.let { name = it.source.substringBeforeLast('.').take(60) } }
     var scrivendo by remember { mutableStateOf<String?>(null) }
 
-    CabLabSection(s, c)
+    CabLabSection(s, c, actions)
 
     Section(T("Profili da risposta all'impulso", "Profiles from an impulse response"))
-    Text(T("Sperimentale. La conversione tiene i poli di una cassa di fabbrica, quindi la stabilita' e' quella di un profilo di fabbrica. Il suono invece non e' garantito: nulla viene inviato se i controlli non passano.",
+    Text(T("Sperimentale. La conversione tiene i poli di una cassa di fabbrica, quindi la stabilità è quella di un profilo di fabbrica. Il suono invece non è garantito: nulla viene inviato se i controlli non passano.",
            "Experimental. The fit keeps the poles of a factory cabinet, so stability is that of a factory profile. The sound is not guaranteed: nothing is sent unless the checks pass."),
         color=Muted,fontSize=12.sp)
     if (s.customLoaded) {
@@ -52,8 +54,8 @@ import java.util.Locale
             }
         }
     }
-    Text(T("Il file: WAV, qualunque frequenza di campionamento (non serve ricampionare), PCM a 8/16/24/32 bit o float a 32. Deve essere la risposta all'impulso di una cassa: se ne usano al massimo i primi 170 ms, perche' sedici filtri non possono rendere una coda di riverbero.",
-           "The file: WAV, any sample rate (no resampling needed), 8/16/24/32-bit PCM or 32-bit float. It has to be a cabinet impulse response: at most the first 170 ms are used, because sixteen filters cannot render a reverb tail."),
+    Text(T("Il file: WAV (anche extensible e float a 64 bit), AIFF, FLAC o un pacchetto ZIP di IR, a qualunque frequenza di campionamento. Si possono aprire anche da altre app con Condividi o Apri con. Deve essere la risposta all'impulso di una cassa: se ne usano al massimo i primi 170 ms, perché sedici filtri non possono rendere una coda di riverbero.",
+           "The file: WAV (extensible and 64-bit float too), AIFF, FLAC or a ZIP pack of IRs, at any sample rate. They can also be opened from other apps with Share or Open with. It has to be a cabinet impulse response: at most the first 170 ms are used, because sixteen filters cannot render a reverb tail."),
         color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=8.dp,bottom=6.dp))
 
     // options read by the picker: channel, length, pole bank
@@ -66,9 +68,15 @@ import java.util.Locale
     Slider(value=options.lengthMs.toFloat(), onValueChange={ c.irOptions.value = options.copy(lengthMs = it.toInt()) }, valueRange=20f..Fit.MAX_MS.toFloat(), steps=14,
         colors=SliderDefaults.colors(thumbColor=Red, activeTrackColor=Red))
     Choices(T("Banco di poli", "Pole bank"), when (options.template) { null -> 0; IrOptions.AUTO -> 1; else -> 2 },
-        listOf(T("Cassa caricata", "Loaded cabinet") to 0, T("Il più vicino (3 tentativi)", "Nearest (tries 3)") to 1, T("Scelto…", "Chosen…") to 2), true) {
+        listOf(T("Il più vicino (consigliato)", "Nearest (recommended)") to 1, T("Cassa caricata", "Loaded cabinet") to 0, T("Scelto…", "Chosen…") to 2), true) {
         c.irOptions.value = options.copy(template = when (it) { 0 -> null; 1 -> IrOptions.AUTO; else -> options.template?.takeIf { t -> t != IrOptions.AUTO } ?: "21:0:0" })
     }
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Checkbox(checked=options.freePoles, onCheckedChange={ c.irOptions.value = options.copy(freePoles = it) })
+        Text(T("Alta fedeltà (sperimentale)", "High fidelity (experimental)"), modifier=Modifier.padding(start=4.dp))
+    }
+    if (options.freePoles) Text(T("Sposta anche i poli dei filtri: in prova su 150 IR l'errore medio scende da 2,1 a 1,6 dB. I poli non sono più quelli di una cassa Blackstar, quindi la stabilità si affida solo ai controlli. Non ancora provata sulla pedaliera: il primo ascolto parte comunque al livello minimo.",
+        "Moves the filter poles too: on 150 IRs the median error drops from 2.1 to 1.6 dB. The poles are no longer a Blackstar cabinet's, so stability rests on the checks alone. Not yet tried on the pedal: the first listen still starts at the minimum level."), color=Red, fontSize=11.sp)
     if (options.template != null && options.template != IrOptions.AUTO) CabinetPicker(T("Banco di poli", "Pole bank"), options.template!!) { c.irOptions.value = options.copy(template = it) }
 
     Row(Modifier.fillMaxWidth().padding(top=6.dp), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -83,6 +91,7 @@ import java.util.Locale
         batch.forEach { Text(it, color=if (it.startsWith("✓")) Paper else Red, fontSize=11.sp) }
     }
 
+    PreviewSourceBar(c, actions)
     conversion?.let { k ->
         val metrics = k.verdict.metrics
         Column(Modifier.fillMaxWidth().padding(top=12.dp).background(Panel,RoundedCornerShape(10.dp)).padding(14.dp)) {
@@ -90,7 +99,10 @@ import java.util.Locale
             k.recipe?.let { Text(it.describe { key -> FactoryProfiles.name(key) }, color=Muted, fontSize=12.sp) }
             Text(T("Scostamento dal bersaglio: %.2f dB · bassi %.1f · medi %.1f · alti %.1f".format(Locale.US,k.errorDb,k.bands.lowDb,k.bands.midDb,k.bands.highDb),
                    "Deviation from the target: %.2f dB · lows %.1f · mids %.1f · highs %.1f".format(Locale.US,k.errorDb,k.bands.lowDb,k.bands.midDb,k.bands.highDb)),color=Muted,fontSize=12.sp)
-            Text(T("Banco di poli: ${k.templateKey} (${FactoryProfiles.name(k.templateKey)})", "Pole bank: ${k.templateKey} (${FactoryProfiles.name(k.templateKey)})"),color=Muted,fontSize=12.sp)
+            Text(T("Fedeltà: %s · %.1f dB a terzi d'ottava", "Fidelity: %s · %.1f dB in third octaves").format(Locale.US, qualityLabel(k.quality), k.thirdOctaveDb),
+                color=when (k.quality) { CabLab.Quality.EXCELLENT, CabLab.Quality.GOOD -> Color(0xFF7BD88F); CabLab.Quality.FAIR -> Color(0xFFE8B84A); else -> Red }, fontSize=13.sp, fontWeight=FontWeight.Bold)
+            Text(T("Banco di poli: ${k.templateKey} (${FactoryProfiles.name(k.templateKey)})", "Pole bank: ${k.templateKey} (${FactoryProfiles.name(k.templateKey)})") +
+                if (k.freePoles) T(" · poli spostati (alta fedeltà)", " · poles moved (high fidelity)") else "",color=Muted,fontSize=12.sp)
             if (k.recipe == null) Text(
                 T("%.0f Hz · %s · %d ms usati%s".format(Locale.US, k.rate,
                     if (k.channels > 1) "canale ${channelName(k.options?.channel ?: 0)} di ${k.channels}" else "mono", k.usedMs,
@@ -100,6 +112,8 @@ import java.util.Locale
                     if (k.truncated) " (file truncated)" else "")),
                 color=Muted,fontSize=12.sp)
             Text(T("Cassa di fabbrica più vicina: ", "Nearest factory cabinet: ") + k.nearest.joinToString(" · ") { "%s (%.1f dB)".format(Locale.US, FactoryProfiles.name(it.first), it.second) }, color=Muted, fontSize=11.sp)
+            val everywhere = remember(k.header) { c.similarEverywhere(k.targetCurve, 4) }
+            Text(T("Simili in tutta la libreria: ", "Similar across the whole library: ") + everywhere.joinToString(" · ") { "%s (%.1f dB)".format(Locale.US, c.sourceName(it.first).take(26), it.second) }, color=Muted, fontSize=11.sp)
             if (k.attenuatedDb < -0.05) Text(
                 T("Attenuato di %.1f dB per rientrare nei limiti".format(Locale.US,k.attenuatedDb),
                   "Attenuated by %.1f dB to stay within limits".format(Locale.US,k.attenuatedDb)),color=Muted,fontSize=12.sp)
@@ -115,6 +129,10 @@ import java.util.Locale
             fitted?.let {
                 ResponseGraph(listOf(Curve(it, Red, T("convertito", "fitted")), Curve(k.targetCurve, CurveColours[4], T("bersaglio", "target"), 1.5f),
                     Curve(c.factory.curve(k.templateKey), CurveColours[1], T("banco di poli", "pole bank"), 1.2f)))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                if (k.recipe == null && c.lastIrName != null) OutlinedButton(onClick={ c.previewOriginalIr() }, modifier=Modifier.weight(1f)) { Text(T("▶ WAV originale", "▶ Original WAV"), fontSize=12.sp) }
+                OutlinedButton(onClick={ c.previewConversion() }, modifier=Modifier.weight(1f)) { Text(T("▶ Convertita", "▶ Converted"), fontSize=12.sp) }
             }
             OutlinedTextField(value=name,onValueChange={name=it.take(60)},label={Text(T("Nome", "Name"))},
                 singleLine=true,modifier=Modifier.fillMaxWidth().padding(top=8.dp))
@@ -147,17 +165,21 @@ import java.util.Locale
         .let { l -> when (sort) { "name" -> l.sortedBy { it.name.lowercase() }; "error" -> l.sortedBy { if (it.errorDb.isNaN()) 99.0 else it.errorDb }; else -> l.sortedByDescending { it.created } } }
     if (saved.isEmpty()) Text(T("Nessun profilo salvato.", "No saved profiles."), color=Muted, fontSize=12.sp)
 
-    // A/B: two profiles, one tap each, through the ordinary audition with its recovery snapshot
+    // A/B: two profiles, one tap each, through the ordinary audition with its recovery snapshot,
+    // levelled against each other; and blind, on the phone or on the pedal
     if (saved.size >= 2) {
-        Text(T("Confronto A/B: scegli due profili dalla lista, poi alterna.", "A/B: pick two profiles from the list, then switch."), color=Muted, fontSize=11.sp)
+        Text(T("Confronto A/B: scegli due profili dalla lista, poi alterna. Il volume è pareggiato: la più forte resta al minimo, l'altra sale della differenza.",
+            "A/B: pick two profiles from the list, then switch. Volume is matched: the louder stays at the minimum, the other is raised by the difference."), color=Muted, fontSize=11.sp)
+        val a = saved.firstOrNull { it.id == abA }; val b = saved.firstOrNull { it.id == abB }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val a = saved.firstOrNull { it.id == abA }; val b = saved.firstOrNull { it.id == abB }
-            Button(onClick={ a?.let { c.audition(it) } }, enabled=a != null && s.synced && !s.busy, modifier=Modifier.weight(1f)) { Text("A · " + (a?.name?.take(14) ?: "—"), fontSize=12.sp) }
-            Button(onClick={ b?.let { c.audition(it) } }, enabled=b != null && s.synced && !s.busy, modifier=Modifier.weight(1f)) { Text("B · " + (b?.name?.take(14) ?: "—"), fontSize=12.sp) }
+            Button(onClick={ a?.let { c.audition(it, matchWith = b) } }, enabled=a != null && s.synced && !s.busy, modifier=Modifier.weight(1f)) { Text("A · " + (a?.name?.take(14) ?: "—"), fontSize=12.sp) }
+            Button(onClick={ b?.let { c.audition(it, matchWith = a) } }, enabled=b != null && s.synced && !s.busy, modifier=Modifier.weight(1f)) { Text("B · " + (b?.name?.take(14) ?: "—"), fontSize=12.sp) }
         }
+        if (a != null && b != null && a.id != b.id) BlindAb(s, c, a, b)
     }
 
     var confirmingCustom by remember { mutableStateOf<CustomProfile?>(null) }
+    var sharing by remember { mutableStateOf<CustomProfile?>(null) }
     var existingSlot by remember { mutableIntStateOf(1) }
     var editing by remember { mutableStateOf<String?>(null) }
     var editName by remember { mutableStateOf("") }
@@ -169,12 +191,13 @@ import java.util.Locale
                 TextButton(onClick={c.toggleFavoriteCustom(profile.id)}) { Text(if (profile.favorite) "★" else "☆", color=if (profile.favorite) Red else Muted, fontSize=18.sp) }
                 Column(Modifier.weight(1f)) {
                     Text(profile.name,color=Paper,fontWeight=FontWeight.Bold)
-                    Text("${profile.source} · %.2f dB · ${profile.templateKey}".format(Locale.US,profile.errorDb) +
+                    Text("${profile.source} · %.2f dB · ${profile.templateKey}".format(Locale.US,profile.errorDb) + (if (profile.freePoles) " · HF" else "") +
                         (if (!profile.passed) T(" · da riverificare", " · will be re-checked") else ""),
                         color=Muted,fontSize=11.sp)
                     profile.recipe?.let { Text(it.describe { k -> FactoryProfiles.name(k) }, color=Muted, fontSize=10.sp) }
                     if (profile.notes.isNotBlank()) Text(profile.notes, color=Muted, fontSize=11.sp)
                 }
+                TextButton(onClick={c.previewProfile(profile)}){ Text("▶", color=Muted) }
                 TextButton(onClick={c.audition(profile)},enabled=s.synced&&!s.busy){ Text(T("Prova", "Try")) }
             }
             if (mine) FlowRowCompat {
@@ -184,7 +207,8 @@ import java.util.Locale
                 Chip(T("Modifica", "Edit"), editing == profile.id) { editing = if (editing == profile.id) null else profile.id; editName = profile.name; editNotes = profile.notes }
                 Chip(T("Duplica", "Duplicate"), false) { c.duplicateCustom(profile.id) }
                 Chip(T("Esporta", "Export"), false) { actions.exportProfile(profile) }
-                profile.recipe?.let { r -> Chip(T("Nel lab", "In the lab"), false) { c.labRecipe.value = r } }
+                Chip(T("Condividi", "Share"), false) { sharing = profile }
+                Chip(T("Nel lab", "In the lab"), false) { c.labRecipe.value = profile.recipe ?: Recipe("custom:${profile.id}") }
                 if (saved.size >= 2) { Chip("A", abA == profile.id) { abA = profile.id }; Chip("B", abB == profile.id) { abB = profile.id } }
                 Chip(T("Già in un banco…", "Already in a slot…"), false) { confirmingCustom = profile; existingSlot = if (s.cabSlot in 1..3) s.cabSlot else 1 }
                 Chip(T("Elimina", "Delete"), false) { c.deleteCustom(profile.id) }
@@ -200,6 +224,7 @@ import java.util.Locale
             if (scrivendo == profile.id) SlotWritePanel(s, c, profile, showName = !mine) { scrivendo = null }
         }
     }
+    sharing?.let { p -> ShareDialog(c, p, actions) { sharing = null } }
     confirmingCustom?.let { p ->
         AlertDialog(onDismissRequest={confirmingCustom=null}, title={Text(p.name)},
             text={Column {
@@ -209,6 +234,7 @@ import java.util.Locale
             confirmButton={TextButton(onClick={c.confirmCustomSlot(p,existingSlot);confirmingCustom=null}){Text(T("Confermo identità", "Confirm identity"))}},
             dismissButton={TextButton(onClick={confirmingCustom=null}){Text(T("Annulla", "Cancel"))}})
     }
+    MeasureSection(s, c, actions)
 }
 
 private fun channelName(ch: Int) = when (ch) { Wav.MIX -> "mix"; else -> (ch + 1).toString() }

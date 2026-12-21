@@ -29,7 +29,9 @@ data class CustomProfile(
     val passed: Boolean = true,
     val recipe: Recipe? = null,
     val notes: String = "",
-    val favorite: Boolean = false
+    val favorite: Boolean = false,
+    /** Fitted with the poles moved off the factory bank (high fidelity, experimental). */
+    val freePoles: Boolean = false
 ) {
     /** The shape the DSP transfer expects, identical to a factory profile's. */
     fun transferJson(): JSONObject = JSONObject()
@@ -39,7 +41,7 @@ data class CustomProfile(
     fun json(): JSONObject = transferJson()
         .put("id", id).put("name", name).put("created", created).put("source", source)
         .put("templateKey", templateKey).put("errorDb", errorDb).put("attenuatedDb", attenuatedDb)
-        .put("passed", passed).put("recipe", recipe?.json()).put("notes", notes).put("favorite", favorite)
+        .put("passed", passed).put("recipe", recipe?.json()).put("notes", notes).put("favorite", favorite).put("freePoles", freePoles)
 
     /** A single profile as a file of its own, for sharing. */
     fun exportJson(): String = JSONObject().put("format", FORMAT).put("profile", json()).toString(2)
@@ -59,7 +61,7 @@ data class CustomProfile(
                 o.optDouble("errorDb", Double.NaN), o.optDouble("attenuatedDb", 0.0),
                 o.optBoolean("passed", false),
                 o.optJSONObject("recipe")?.let { runCatching { Recipe.parse(it) }.getOrNull() },
-                o.optString("notes").take(500), o.optBoolean("favorite", false)
+                o.optString("notes").take(500), o.optBoolean("favorite", false), o.optBoolean("freePoles", false)
             )
         }
 

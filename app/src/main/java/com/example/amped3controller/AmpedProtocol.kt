@@ -191,5 +191,7 @@ data class AmpState(
     val cabNames: Map<Int, String> = emptyMap(),
     val logs: String = "",
     val customLoaded: Boolean = false,
-    val customName: String = ""
+    val customName: String = "",
+    /** The state is the demonstration one, not read from a pedal. */
+    val demo: Boolean = false
 )

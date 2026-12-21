@@ -83,7 +83,7 @@ import java.util.Locale
         if (showName) Text(profile.name, color=Paper, fontWeight=FontWeight.Bold)
         Text(T("Scrivere nella memoria della pedaliera", "Writing into the pedal's memory"),
             color=Paper,fontWeight=FontWeight.Black,fontSize=13.sp,letterSpacing=1.sp)
-        Text(T("La prova tiene il profilo solo finche' la pedaliera resta accesa: allo spegnimento torna la cassa memorizzata. Scrivere nel banco lo rende permanente, ma sovrascrive la cassa che c'e' adesso in quel banco.",
+        Text(T("La prova tiene il profilo solo finché la pedaliera resta accesa: allo spegnimento torna la cassa memorizzata. Scrivere nel banco lo rende permanente, ma sovrascrive la cassa che c'è adesso in quel banco.",
                "Trying a profile keeps it only while the pedal stays on: switching off brings the stored cabinet back. Writing to a slot makes it permanent, but it overwrites the cabinet that slot holds today."),
             color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=6.dp))
         Text(T("Prima di toccare la pedaliera il contenuto del banco viene letto e salvato nel telefono, e dopo la scrittura il banco viene riletto e confrontato. La risposta di un profilo convertito resta comunque modellata, non misurata.",
