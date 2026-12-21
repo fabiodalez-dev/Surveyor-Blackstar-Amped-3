@@ -1,29 +1,35 @@
-### Surveyor v1.9.0 — one browser for all 160 cabinets
+### Surveyor v1.10.0 — a toolkit for playing, not only for loading cabinets
 
-Until now the CabRig page had two ways in. The 24 Blackstar factory cabinets sat in a dropdown at the top; the 136 shipped cabinets lived in a list at the bottom of the page, paged 24 at a time. One kind was always more visible than the other. Now both live in the same browser, and neither is favoured.
+Until now Surveyor was mostly a way to put cabinets into the AMPED 3. This release adds what happens around that: converting your own impulse responses more faithfully, hearing and comparing them on the phone, measuring a real cabinet, and playing a gig from a setlist.
 
-#### A card, and a browser behind it
+#### Conversion you can judge
 
-At the top of the page a card shows the cabinet you have chosen: a drawing of it, brand · size · speaker · mic, a badge with its source, a small response curve, a favourite star, and "Browse all 160 cabinets".
+The nearest pole bank (AUTO) is now the default. Every conversion ends with a fidelity rating measured in third-octave bands — excellent, good, fair or poor — so you know how close the pedal will get to the file before you write it to a slot. An optional high-fidelity fit moves the poles too; it is checked on its own and falls back to the ordinary fit when it is not better.
 
-The browser is a full-height sheet with its own scrolling list, grouped by brand in alphabetical order, so Blackstar sits between Behringer and Bogner. Each row carries a small drawing of the cabinet with its cones where they really are, a 2x15 upright and an 8x10 in a column, and the shape of its response.
+Surveyor now reads WAV in its extensible and 64-bit float forms, AIFF and AIFF-C, FLAC, and ZIP packs. Files can be opened straight from other apps with Share or Open with. When a file would not be safe to load, the reasons are listed, in English or Italian following the app language.
 
-#### One set of filters for both kinds
+#### Listening and comparing on the phone
 
-Favourites, source, brand, size, speaker, microphone, style, and a search that matches every word you type. Each value shows how many cabinets it would leave, given the other filters. A factory cabinet matches all six of its microphones, and if you pick it while a factory microphone is the filter, it opens on that microphone.
+The cabinet lab can blend any sources: factory cabinets, the shipped library and your own profiles. A word assistant turns "boomy", "fizzy" or "boxy" into a concrete correction, and tone match proposes one from a reference recording. Find similar looks across the whole library, and one curve shows cabinet, EQ and cuts together.
 
-Choosing a factory cabinet brings back the usual microphone, axis, comparison and levelling controls. Choosing a shipped one shows its facts, its source and its fit against the pole bank, with Try, To a slot, To my profiles and In the lab. Writing to a slot now opens in place instead of at the bottom of the page. Shipped cabinets can be favourites too.
+You can preview a cabinet on the phone with a synthetic riff or your own DI track, and compare two of them in a blind A/B at matched loudness.
 
-The old "Extra cabinets" section is gone. The cabinet lab, the WAV conversion and My profiles are unchanged.
+#### Measuring
 
-#### What the filters know, and what they do not
+A sweep measurement captures a real cabinet through the phone's microphone, or checks the pedal's line output against the model Surveyor expects.
 
-The brand, size, speaker and microphone of each shipped cabinet are read from its own text: the title of the file, the folder names of its pack, and the gear list and description of the 44 source tones. A file's own title wins over its tone's gear list, which often names gear that is not in that file. About thirty ambiguous entries are settled by hand, each with its reason written next to it. `tools/cab_facets.py` repeats the derivation and `--check` fails if the shipped asset is out of date.
+#### On stage
 
-What the sources never say stays empty rather than guessed: 12 cabinets have no size (10 of them are mixes), 43 name no speaker, and 52 of the captured ones name no microphone. They are still in the browser; they simply do not appear under those filters.
+Stage mode shows one song at a time from a setlist, with large controls and a lock. It can be driven from a keyboard, a Bluetooth page turner or a MIDI footswitch. Undo and A/B snapshots let you go back; per-guitar offset profiles adjust a preset for the guitar you pick up.
+
+#### Library and sharing
+
+Presets can live in folders and carry notes; deleting one can be undone. A slot manager swaps AMP slots after taking a backup. A cabinet profile can be shared as a surveyor:// link or a QR code. Anything that arrives from another app or a link waits for your confirmation and names what would be imported; a link carries a single cabinet profile only, never presets or backups.
+
+New users get a short guide on first launch, the language choice is remembered, and the demo can be tried from the app without a pedal. Other Blackstar models are recognised and logged, though only the AMPED 3 is supported.
 
 #### Checked before release
 
-86 unit tests, 6 of them new for the catalogue, and lint with no errors. The browser was tried on the emulator in English and Italian: opening it, combining filters, searching, and choosing both a factory and a shipped cabinet. It has not yet been tried on the AMPED 3 itself; auditions and slot writes go through the same calls as in 1.8.0, unchanged.
+132 unit tests and lint with no errors. The app was tried on the emulator in English and Italian: the guide, the assistant, a lab build, conversions (including a FLAC that is correctly refused), saving profiles, presets and setlists in the demo, stage mode and its lock, the QR code, link imports and the sweep measurement. It has not yet been tried on the AMPED 3 itself: the high-fidelity fit, the AMP slot swap, the matched A/B and the line-output check are the parts that most need a real pedal. The slot swap saves both slots to the phone before its first write and reads each slot back after writing it.
 
-**Download `Surveyor-v1.9.0.apk` below to install.**
+**Download `Surveyor-v1.10.0.apk` below to install.**
