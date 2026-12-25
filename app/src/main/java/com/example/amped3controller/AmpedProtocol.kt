@@ -86,6 +86,11 @@ object AmpedProtocol {
         }
         return packet(2, if (cab) 2 else 0x12, slot, name.length, *name.map { it.code }.toIntArray())
     }
+    /** Puts back a name exactly as the pedal had it, bytes that are not ASCII included. */
+    fun restoreAmpNamePacket(slot: Int, name: List<Int>): ByteArray {
+        require(slot in 1..3 && name.size in 1..23 && name.all { it in 1..255 })
+        return packet(2, 0x12, slot, name.size, *name.toIntArray())
+    }
     val eqPresets = mapOf(
         "Flattened" to mapOf(70 to 159, 73 to 145, 77 to 127, 81 to 109, 66 to 0, 82 to 1, 67 to 0, 83 to 127),
         "Cab In The Room" to mapOf(70 to 145, 73 to 99, 77 to 127, 81 to 154, 66 to 1, 82 to 1, 67 to 130, 83 to 106),
@@ -193,5 +198,16 @@ data class AmpState(
     val customLoaded: Boolean = false,
     val customName: String = "",
     /** The state is the demonstration one, not read from a pedal. */
-    val demo: Boolean = false
-)
+    val demo: Boolean = false,
+    /** A conversion is running on the phone; the pedal stays usable meanwhile. */
+    val computing: Boolean = false,
+    /** What each memory holds, as last read: the 15 AMP bytes and the 84 CabRig bytes. */
+    val ampStored: Map<Int, List<Int>> = emptyMap(),
+    val cabStored: Map<Int, List<Int>> = emptyMap()
+) {
+    /** The live sound differs from the memory it came from, so switching off would lose it.
+     *  False also when it cannot be told. Coefficients are not readable, so for a cabinet this
+     *  covers the 84 parameters only. */
+    val ampModified: Boolean get() = synced && ampStored[ampSlot]?.let { !AmpedProtocol.ampStoredMatches(it, amp) } ?: false
+    val cabModified: Boolean get() = synced && cabStored[cabSlot]?.let { it != cab } ?: false
+}

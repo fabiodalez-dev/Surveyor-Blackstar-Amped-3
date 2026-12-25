@@ -42,8 +42,9 @@ constitute a physical power-cycle test or an Android USB transport test.
   fails. A successful resynchronization alone is not a save confirmation.
 
 The pre-save backup is included in library exports. It preserves the raw
-stored representation; there is not yet an automated Android restore flow
-for every part of that representation. Do not delete backups after failure.
+stored representation. AMP slots can be restored from it in the app (Preset
+page, AMP memory restore): verified against a simulated pedal in
+`ControllerTest`, not yet on the hardware. CabRig recoveries load live only. Do not delete backups after failure.
 
 ## Repeat procedure
 

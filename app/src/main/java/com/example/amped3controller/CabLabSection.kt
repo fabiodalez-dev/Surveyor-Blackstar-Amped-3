@@ -88,7 +88,7 @@ import java.util.Locale
     }
 
     OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text(T("Nome della cassa", "Cabinet name")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("lab-name"))
-    Button(onClick = { c.design(recipe, name.trim()); c.labRecipe.value = null }, enabled = !s.busy && name.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    Button(onClick = { c.design(recipe, name.trim()); c.labRecipe.value = null }, enabled = !s.computing && name.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White)) {
         Text(T("Costruisci e controlla", "Build and check"))
     }

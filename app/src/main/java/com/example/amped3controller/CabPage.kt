@@ -166,7 +166,7 @@ import java.util.Locale
         Text(T("Bypass EQ", "Bypass EQ"), modifier = Modifier.padding(start = 4.dp))
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly) { listOf("Low" to 70,"Low mids" to 73,"High mids" to 77,"High" to 81).forEach {(label,index)->
-        if (s.cab.getOrNull(74) != 1) Parameter(label,s.cab[index],255,s.synced&&!s.busy,{"%+.1f dB".format(Locale.US,AmpedProtocol.eqDb(it))},bipolar=true){c.setParameter(true,index,it)}
+        if (s.cab.getOrNull(74) != 1) Parameter(label,s.cab[index],255,s.synced&&!s.busy,{"%+.1f dB".format(Locale.US,AmpedProtocol.eqDb(it))},bipolar=true, onLive={c.previewParameter(true,index,it)}){c.setParameter(true,index,it)}
     } }
     // cabinet, EQ and cuts together: the curve of what actually leaves the CabRig
     if (s.synced && s.cab[0] in 0..23 && s.cab[1] in 0..5 && s.cab[2] in 0..1) {
@@ -175,7 +175,7 @@ import java.util.Locale
         base?.let { ResponseGraph(listOf(Curve(ChainCurve.total(it, s.cab), Red, T("cassa + EQ + filtri", "cabinet + EQ + cuts")), Curve(it, CurveColours[1], T("solo cassa", "cabinet only"), 1.2f)),
             caption = T("curva complessiva: le frequenze di EQ e filtri sono nominali, non misurate", "overall curve: EQ and cut frequencies are nominal, not measured")) }
     }
-    Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Livello Cassa", "Cabinet Level"), s.cab.getOrNull(AmpedProtocol.CAB_CABINET_LEVEL) ?: 0, 127, s.synced && !s.busy, format = { "%+.1f dB".format(java.util.Locale.US, AmpedProtocol.levelDb(it)) }, bipolar = true) { c.setParameter(true, AmpedProtocol.CAB_CABINET_LEVEL, it) } }
+    Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Livello Cassa", "Cabinet Level"), s.cab.getOrNull(AmpedProtocol.CAB_CABINET_LEVEL) ?: 0, 127, s.synced && !s.busy, format = { "%+.1f dB".format(java.util.Locale.US, AmpedProtocol.levelDb(it)) }, bipolar = true, onLive={c.previewParameter(true,AmpedProtocol.CAB_CABINET_LEVEL,it)}) { c.setParameter(true, AmpedProtocol.CAB_CABINET_LEVEL, it) } }
 
     Section(T("Stanza (Room)", "Room"))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -186,7 +186,7 @@ import java.util.Locale
     }
     Choices(T("Tipo di stanza", "Room type"), s.cab.getOrNull(56) ?: 0, listOf("Small" to 0, "Small Damped" to 1, "Medium" to 2, "Medium Damped" to 3, "Large" to 4, "Large Damped" to 5), s.synced && !s.busy) { c.setParameter(true, 56, it) }
     Choices(T("Ampiezza Stereo", "Stereo Width"), s.cab.getOrNull(60) ?: 0, listOf("Mono" to 0, "Stereo" to 1, "Wide" to 2), s.synced && !s.busy) { c.setParameter(true, 60, it) }
-    Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Livello Room", "Room Level"), s.cab.getOrNull(AmpedProtocol.CAB_ROOM_LEVEL) ?: 0, 127, s.synced && !s.busy, format = { "%+.1f dB".format(java.util.Locale.US, AmpedProtocol.levelDb(it)) }, bipolar = true) { c.setParameter(true, AmpedProtocol.CAB_ROOM_LEVEL, it) } }
+    Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Livello Room", "Room Level"), s.cab.getOrNull(AmpedProtocol.CAB_ROOM_LEVEL) ?: 0, 127, s.synced && !s.busy, format = { "%+.1f dB".format(java.util.Locale.US, AmpedProtocol.levelDb(it)) }, bipolar = true, onLive={c.previewParameter(true,AmpedProtocol.CAB_ROOM_LEVEL,it)}) { c.setParameter(true, AmpedProtocol.CAB_ROOM_LEVEL, it) } }
     
     Section(T("Filtri", "Cut filters"))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -195,17 +195,21 @@ import java.util.Locale
         Checkbox(checked = s.cab.getOrNull(AmpedProtocol.CAB_HIGH_CUT_ON) == 1, onCheckedChange = { c.setParameter(true, AmpedProtocol.CAB_HIGH_CUT_ON, if (it) 1 else 0) }, enabled = s.synced && !s.busy)
         Text("High-Cut", modifier = Modifier.padding(start = 8.dp))
     }
-    if (s.cab.getOrNull(AmpedProtocol.CAB_LOW_CUT_ON) == 1) Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Frequenza Low-Cut", "Low-Cut Frequency"), s.cab.getOrNull(AmpedProtocol.CAB_LOW_CUT_FREQ) ?: 0, 255, s.synced && !s.busy, format = { "~%.0f Hz".format(java.util.Locale.US, 20.0 * Math.pow(400.0/20.0, it / 255.0)) }) { c.setParameter(true, AmpedProtocol.CAB_LOW_CUT_FREQ, it) } }
-    if (s.cab.getOrNull(AmpedProtocol.CAB_HIGH_CUT_ON) == 1) Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Frequenza High-Cut", "High-Cut Frequency"), s.cab.getOrNull(AmpedProtocol.CAB_HIGH_CUT_FREQ) ?: 0, 255, s.synced && !s.busy, format = { "~%.0f Hz".format(java.util.Locale.US, 2000.0 * Math.pow(20000.0/2000.0, it / 255.0)) }) { c.setParameter(true, AmpedProtocol.CAB_HIGH_CUT_FREQ, it) } }
+    if (s.cab.getOrNull(AmpedProtocol.CAB_LOW_CUT_ON) == 1) Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Frequenza Low-Cut", "Low-Cut Frequency"), s.cab.getOrNull(AmpedProtocol.CAB_LOW_CUT_FREQ) ?: 0, 255, s.synced && !s.busy, format = { "~%.0f Hz".format(java.util.Locale.US, 20.0 * Math.pow(400.0/20.0, it / 255.0)) }, onLive={c.previewParameter(true,AmpedProtocol.CAB_LOW_CUT_FREQ,it)}) { c.setParameter(true, AmpedProtocol.CAB_LOW_CUT_FREQ, it) } }
+    if (s.cab.getOrNull(AmpedProtocol.CAB_HIGH_CUT_ON) == 1) Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Frequenza High-Cut", "High-Cut Frequency"), s.cab.getOrNull(AmpedProtocol.CAB_HIGH_CUT_FREQ) ?: 0, 255, s.synced && !s.busy, format = { "~%.0f Hz".format(java.util.Locale.US, 2000.0 * Math.pow(20000.0/2000.0, it / 255.0)) }, onLive={c.previewParameter(true,AmpedProtocol.CAB_HIGH_CUT_FREQ,it)}) { c.setParameter(true, AmpedProtocol.CAB_HIGH_CUT_FREQ, it) } }
 
     Section(T("Uscita CabRig", "CabRig output"))
-    Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Volume Globale", "Master Level"), s.cab.getOrNull(AmpedProtocol.CAB_MASTER_LEVEL) ?: 0, 255, s.synced && !s.busy) { c.setParameter(true, AmpedProtocol.CAB_MASTER_LEVEL, it) } }
+    Box(Modifier.fillMaxWidth(), contentAlignment=Alignment.Center) { Parameter(T("Volume Globale", "Master Level"), s.cab.getOrNull(AmpedProtocol.CAB_MASTER_LEVEL) ?: 0, 255, s.synced && !s.busy, onLive={c.previewParameter(true,AmpedProtocol.CAB_MASTER_LEVEL,it)}) { c.setParameter(true, AmpedProtocol.CAB_MASTER_LEVEL, it) } }
 
     Section(T("Salvataggio Rapido", "Quick Save"))
     var saveName by remember(s.cabSlot,s.cabNames[s.cabSlot]) {mutableStateOf(s.cabNames[if (s.cabSlot > 0) s.cabSlot else 1] ?: "Mio CabRig")}
+    val target = if (s.cabSlot > 0) s.cabSlot else 1
+    var confirming by remember { mutableStateOf(false) }
+    if (confirming) OverwriteDialog("CAB $target", s.cabNames[target], saveName, { confirming = false }) { c.saveCabHardware(target, saveName) }
+    if (s.cabModified) Text(T("● Modificato: diverso da quanto salvato nel banco ${s.cabSlot}", "● Edited: differs from what slot ${s.cabSlot} holds"), color = Color(0xFFE8B84A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(value=saveName,onValueChange={saveName=it.take(60)},label={Text(T("Nome", "Name"))},singleLine=true,modifier=Modifier.weight(1f))
-        Button(onClick={c.saveCabHardware(if (s.cabSlot > 0) s.cabSlot else 1, saveName)},enabled=s.synced&&!s.busy&&saveName.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=Red,contentColor=Color.White)){Text(T("Salva su Cab ", "Save to cab ") + "${if (s.cabSlot > 0) s.cabSlot else 1}",color=Color.White)}
+        Button(onClick={confirming=true},enabled=s.synced&&!s.busy&&saveName.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=Red,contentColor=Color.White)){Text(T("Salva su Cab ", "Save to cab ") + "${if (s.cabSlot > 0) s.cabSlot else 1}",color=Color.White)}
     }
 
     Text(T("Le modifiche sono immediate.", "Changes take effect immediately."),color=Muted,fontSize=12.sp)

@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,9 +102,16 @@ internal val Muted=Color(0xffbab3b0)
     format:(Int)->String={"%.1f".format(java.util.Locale.US,it*10f/127)},
     heat:Boolean=false,
     bipolar:Boolean=false,
+    /** Called with each new value while the fader moves, when live faders are on. */
+    onLive:(Int)->Unit={},
     onSet:(Int)->Unit
 ){
-    var dragged by remember(value){mutableFloatStateOf(value.coerceAtLeast(0).toFloat())}
+    // while a finger holds the fader its position is the finger's: the pedal echoing an older value must not pull it back
+    var holding by remember{mutableStateOf(false)}
+    var dragged by remember{mutableFloatStateOf(value.coerceAtLeast(0).toFloat())}
+    LaunchedEffect(value){ if(!holding) dragged = value.coerceAtLeast(0).toFloat() }
+    val setNow by rememberUpdatedState(onSet)
+    val liveNow by rememberUpdatedState(onLive)
     val frazione = if (max > 0) (dragged / max.toFloat()).coerceIn(0f, 1f) else 0f
     val attivo = enabled && value >= 0
     val testo = if (value < 0) "—" else format(dragged.toInt())
@@ -197,18 +205,24 @@ internal val Muted=Color(0xffbab3b0)
             Box(Modifier.fillMaxWidth().height(44.dp)
                 .semantics {
                     contentDescription = label
-                    if (attivo) progressBarRangeInfo = ProgressBarRangeInfo(dragged, 0f..max.toFloat())
+                    if (attivo) {
+                        progressBarRangeInfo = ProgressBarRangeInfo(dragged, 0f..max.toFloat())
+                        setProgress { v -> setNow(v.toInt().coerceIn(0, max)); true }
+                    }
                 }
                 .pointerInput(attivo, max) {
                     if (!attivo) return@pointerInput
                     val larghezzaPx = size.width.toFloat()
                     detectHorizontalDragGestures(
-                        onDragEnd = { onSet(dragged.toInt()) },
-                        onDragCancel = { onSet(dragged.toInt()) }
+                        onDragStart = { holding = true },
+                        onDragEnd = { setNow(dragged.toInt()); holding = false },
+                        onDragCancel = { setNow(dragged.toInt()); holding = false }
                     ) { change, delta ->
                         change.consume()
+                        val prima = dragged.toInt()
                         if (larghezzaPx > 0f)
                             dragged = (dragged + delta * max / larghezzaPx).coerceIn(0f, max.toFloat())
+                        if (AppPrefs.liveFaders && dragged.toInt() != prima) liveNow(dragged.toInt())
                     }
                 })
         }
@@ -225,3 +239,17 @@ internal val Muted=Color(0xffbab3b0)
         }
     }
 }
+
+/** A yes or no before something that overwrites or removes. */
+@Composable internal fun ConfirmDialog(title: String, text: String, action: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(text) },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(action, color = Red) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(T("Annulla", "Cancel"), color = Muted) } })
+}
+
+/** Before a pedal memory is replaced: what is in it now, what goes in, and that a copy is kept. */
+@Composable internal fun OverwriteDialog(slot: String, current: String?, name: String, onDismiss: () -> Unit, onConfirm: () -> Unit) =
+    ConfirmDialog(T("Sovrascrivere $slot?", "Overwrite $slot?"),
+        T("Ora contiene \"${current ?: "?"}\" e diventerà \"$name\". Prima di scrivere ne salvo una copia sul telefono.",
+            "It now holds \"${current ?: "?"}\" and will become \"$name\". A copy is saved on the phone before writing."),
+        T("Sovrascrivi", "Overwrite"), onDismiss, onConfirm)

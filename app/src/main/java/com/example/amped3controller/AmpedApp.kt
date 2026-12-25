@@ -3,6 +3,7 @@ package com.example.amped3controller
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -72,12 +74,15 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
     val onExport=actions.export; val onImport=actions.import
     val s by c.state.collectAsState()
     val presets by c.presets.collectAsState()
-    var tab by remember {mutableIntStateOf(0)}
+    var tab by rememberSaveable {mutableIntStateOf(0)}
+    val pages = rememberSaveableStateHolder()   // what was typed on a page survives a visit to another
     val titles=listOf(T("Amp","Amp"),T("CabRig","CabRig"),T("Preset","Preset"),T("Impostazioni","Settings"))
     var accensione by rememberSaveable { mutableStateOf(true) }
     var stage by rememberSaveable { mutableStateOf<String?>(null) }   // "" = all presets, else a setlist id
+    BackHandler(enabled = stage == null && tab != 0) { tab = 0 }
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
+        // not composed under the stage: whatever is drawn below would still receive the taps that miss a button
+        if (stage == null) Scaffold(
             containerColor = Coal,
             bottomBar = {
             NavigationBar(containerColor = Panel) {
@@ -101,7 +106,7 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
                         if (s.synced || s.connected) {
                             Text(s.ampNames[s.ampSlot]?.uppercase() ?: "CH ${s.ampSlot}", color=Color.White, fontSize=16.sp, fontWeight=FontWeight.Black, letterSpacing=1.sp)
                         }
-                        Text(if(s.synced)"● LIVE" else if(s.connected)"● USB" else "○ USB",color=if(s.synced)Color(0xffff3300) else Muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                        Text(if(s.demo) "DEMO" else if(s.synced)"● LIVE" else if(s.connected)"● USB" else "○ USB",color=if(s.synced && !s.demo)Color(0xffff3300) else Muted,fontSize=12.sp,fontWeight=FontWeight.Bold)
                     }
                 }
             }
@@ -111,7 +116,8 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
             }
             if(notice.isNotBlank())Text(notice,color=Red,fontSize=12.sp,modifier=Modifier.padding(16.dp))
             Column(Modifier.fillMaxSize().verticalScroll(remember(tab) { ScrollState(0) }).padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                when(tab){
+                if (AppPrefs.oldAppInstalled) MoveFromOldApp(onImport)
+                pages.SaveableStateProvider(tab) { Column(verticalArrangement=Arrangement.spacedBy(10.dp)) { when(tab){
                     0->{ QuickBar(s,c); AmpPage(s,c) }
                     1->{ QuickBar(s,c); CabPage(s,c,actions) }
                     2->PresetsPage(s,c,presets,onExport,onImport) { stage = it ?: "" }
@@ -131,7 +137,7 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
                         Text(T("Diagnostica", "Diagnostics"),fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=12.dp))
                         Text(s.logs.ifBlank {T("In attesa del dispositivo USB.", "Waiting for USB device.")},fontSize=11.sp,color=Muted)
                     }
-                }
+                } } }
                 Spacer(Modifier.height(20.dp))
             }
         }
@@ -142,6 +148,20 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
     }
 }
 
+/** Up to 1.10.0 the app had a different id, so Android sees this one as new and starts it empty. */
+@Composable private fun MoveFromOldApp(onImport: () -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(14.dp)) {
+        Text(T("Porta qui la tua libreria", "Bring your library over"), fontWeight = FontWeight.Black, color = Paper)
+        Text(T("La versione precedente di Surveyor è ancora installata e ha una libreria separata. 1. Apri quella vecchia e tocca Preset, poi Esporta. 2. Torna qui e importa il file. 3. Controlla che ci sia tutto, poi disinstalla la vecchia: due app aperte si contendono la pedaliera.",
+            "The previous Surveyor is still installed, with a library of its own. 1. Open the old one and tap Preset, then Export. 2. Come back and import the file. 3. Check that everything is here, then uninstall the old one: two open apps compete for the pedal."),
+            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onImport) { Text(T("Importa il file", "Import the file")) }
+            TextButton(onClick = { AppPrefs.dismissOldApp() }) { Text(T("Fatto", "Done")) }
+        }
+    }
+}
+
 /** Settings that are not the language: demo, first-run guide, stage screen, footswitch. */
 @Composable internal fun SettingsExtras(s: AmpState, c: AmpedMidiController) {
     Heading(T("Dal vivo", "Live"), T("Palco e pedale", "Stage and footswitch"))
@@ -149,8 +169,12 @@ class UiActions(val export:()->Unit={}, val import:()->Unit={}, val importIr:()-
         Checkbox(checked = AppPrefs.keepScreenOn, onCheckedChange = { AppPrefs.changeKeepScreenOn(it) })
         Text(T("Schermo sempre acceso nella modalità palco", "Keep the screen on in stage mode"))
     }
-    Text(T("Pedale: un pedale Bluetooth che si presenta come tastiera (frecce, pagina su/giù, spazio) funziona senza configurazione. Un pedale MIDI (Bluetooth LE o USB) usa Program Change per scegliere il brano, CC 80 per avanti e CC 81 per indietro.",
-        "Footswitch: a Bluetooth pedal that pairs as a keyboard (arrows, page up/down, space) works without setup. A MIDI pedal (Bluetooth LE or USB) uses Program Change to pick a song, CC 80 for next and CC 81 for back."), color = Muted, fontSize = 12.sp)
+    Text(T("Pedale: un pedale Bluetooth che si presenta come tastiera (frecce, pagina su/giù, spazio) funziona senza configurazione. Un pedale MIDI (Bluetooth LE o USB) usa Program Change per scegliere il brano, CC 80 per avanti, CC 81 per indietro e CC 82 per il boost (tasto B su una tastiera).",
+        "Footswitch: a Bluetooth pedal that pairs as a keyboard (arrows, page up/down, space) works without setup. A MIDI pedal (Bluetooth LE or USB) uses Program Change to pick a song, CC 80 for next, CC 81 for back and CC 82 for the boost (key B on a keyboard)."), color = Muted, fontSize = 12.sp)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = AppPrefs.liveFaders, onCheckedChange = { AppPrefs.changeLiveFaders(it) })
+        Text(T("Senti il suono mentre trascini un cursore", "Hear the sound while dragging a fader"))
+    }
     if (Footswitch.lastEvent.isNotBlank()) Text(T("Ultimo segnale: ", "Last signal: ") + Footswitch.lastEvent, color = Muted, fontSize = 12.sp)
     HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Panel)
     Heading(T("Senza pedaliera", "Without the pedal"), T("Demo e guida", "Demo and guide"))

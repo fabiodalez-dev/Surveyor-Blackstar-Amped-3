@@ -70,12 +70,13 @@ data class IrOptions(
     /** [com.example.amped3controller.dsp.Wav.MIX], or a channel index. */
     val channel: Int = 0,
     val lengthMs: Int = com.example.amped3controller.dsp.Fit.MAX_MS,
-    /** A factory key to fit on; null takes the loaded cabinet, [AUTO] tries the nearest three.
+    /** A factory key to fit on; null takes the loaded cabinet, [AUTO] tries the nearest
+     *  [IrConversion.AUTO_BANKS] and [EVERY] all of them, which takes much longer.
      *  AUTO is the default: on 150 IRs it cut the median error from 2.4 to 2.1 dB against the loaded cabinet. */
     val template: String? = AUTO,
     /** Lets the fit move the poles too ("high fidelity"): closer to the WAV, but the poles are no
      *  longer a factory bank, so it is opt-in and checked against the envelope without a template. */
     val freePoles: Boolean = false
 ) {
-    companion object { const val AUTO = "auto" }
+    companion object { const val AUTO = "auto"; const val EVERY = "all" }
 }

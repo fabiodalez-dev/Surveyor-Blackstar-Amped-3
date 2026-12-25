@@ -40,7 +40,9 @@ data class CustomProfile(
 
     fun json(): JSONObject = transferJson()
         .put("id", id).put("name", name).put("created", created).put("source", source)
-        .put("templateKey", templateKey).put("errorDb", errorDb).put("attenuatedDb", attenuatedDb)
+        .put("templateKey", templateKey)
+        // JSON has no NaN: a profile imported without its error is stored without it
+        .put("errorDb", errorDb.takeIf { it.isFinite() }).put("attenuatedDb", attenuatedDb.takeIf { it.isFinite() })
         .put("passed", passed).put("recipe", recipe?.json()).put("notes", notes).put("favorite", favorite).put("freePoles", freePoles)
 
     /** A single profile as a file of its own, for sharing. */

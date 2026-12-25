@@ -6,6 +6,11 @@
     <!-- measuring a cabinet or the pedal's line output with a sweep -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- up to 1.10.0 the app had another id: seeing it lets this one explain how to bring the library over -->
+    <queries>
+        <package android:name="com.example.amped3controller" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

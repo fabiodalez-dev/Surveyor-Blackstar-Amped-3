@@ -31,9 +31,9 @@ class LiveFeaturesTest {
         s.addPreset(preset("1", "A")); s.addPreset(preset("2", "B"))
         s.deletePreset("1")
         assertEquals(listOf("2"), s.presets.value.map { it.id })
-        assertTrue(s.undoDelete())
+        assertTrue(s.undoChange())
         assertEquals(setOf("1", "2"), s.presets.value.map { it.id }.toSet())
-        assertFalse(s.undoDelete())
+        assertFalse(s.undoChange())
     }
 
     @Test fun renamingNeverTouchesTheSound() {
@@ -81,6 +81,7 @@ class LiveFeaturesTest {
         fun b(vararg x: Int) = ByteArray(x.size) { x[it].toByte() }
         assertEquals(listOf(Footswitch.Action.Pick(4)), Footswitch.decode(b(0xc0, 4), 0, 2))
         assertEquals(listOf(Footswitch.Action.Step(1), Footswitch.Action.Step(-1)), Footswitch.decode(b(0xb0, 80, 127, 0xb3, 81, 100), 0, 6))
+        assertEquals(listOf(Footswitch.Action.Boost), Footswitch.decode(b(0xb0, 82, 127), 0, 3))
         assertTrue(Footswitch.decode(b(0xb0, 80, 0, 0x90, 60, 100), 0, 6).isEmpty())   // release and a note do nothing
     }
 
@@ -104,5 +105,22 @@ class LiveFeaturesTest {
             lang = "en"
             assertEquals("coefficients are not 65 finite values", SafetyCheck.verify(FloatArray(3)).summary)
         } finally { lang = before }
+    }
+
+    @Test fun everyBankIsNeverWorseThanTheNearestOnes() {
+        val profiles = FactoryProfiles(java.io.File("src/main/assets/cab_profiles.json").readText())
+        val recipe = Recipe("21:0:0", b = "4:3:1", ratioA = 0.5)
+        val auto = IrConversion.design(recipe.copy(template = IrOptions.AUTO), "x", profiles)
+        val every = IrConversion.design(recipe.copy(template = IrOptions.EVERY), "x", profiles)
+        assertTrue(auto.verdict.passed && every.verdict.passed)
+        assertTrue("${every.errorDb} vs ${auto.errorDb}", every.errorDb <= auto.errorDb)
+    }
+
+    @Test fun aRoomIsAddedAfterTheGuitarAndStaysInRange() {
+        val p = LocalPreset("p", "P", List(52) { 60 }, List(84) { 250 }, 1, "{}")
+        val q = p.corrected(GuitarProfile("g", "G", bass = 5), VenueProfile("v", "V", bass = -10, treble = 40, cabHigh = 80))
+        assertEquals(55, q.amp[4]); assertEquals(100, q.amp[6]); assertEquals(255, q.cab[81])
+        assertEquals(p, p.corrected(null, null))
+        assertEquals(VenueProfile("v", "V", bass = -10), VenueProfile.parse(org.json.JSONObject().put("id", "v").put("name", "V").put("bass", -10)))
     }
 }

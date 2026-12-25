@@ -53,9 +53,9 @@ object IrConversion {
         if (prepared.size < 64) error(T("La risposta è troppo corta o silenziosa", "That impulse response is too short or silent"))
         val ir = Fit.minimumPhase(prepared)
         val target = CabLab.curveDb(ir, audio.rate)
-        val nearest = profiles.nearest(target, 3)
-        val candidates = templateCandidates(options.template, liveCab, nearest, profiles)
-        val (key, fixed) = bestFit(candidates, ir, audio.rate, profiles)
+        val ranked = profiles.nearest(target, Int.MAX_VALUE)
+        val nearest = ranked.take(3)
+        val (key, fixed) = search(options.template, liveCab, ranked, ir, audio.rate, profiles)
         // high fidelity starts from the best factory bank and moves the poles; it falls back to that fit
         val fitted = if (options.freePoles) Fit.fitFreePoles(profiles.values(key), ir, audio.rate) else fixed
         return finish(key, fitted, source, audio.rate, audio.channels,
@@ -80,11 +80,11 @@ object IrConversion {
         if (ir.size < 64) error(T("Risultato vuoto", "Empty result"))
         val rate = CabProfile.SAMPLE_RATE
         val target = CabLab.curveDb(ir, rate)
-        val nearest = profiles.nearest(target, 3)
+        val ranked = profiles.nearest(target, Int.MAX_VALUE)
+        val nearest = ranked.take(3)
         // a user or shipped cabinet carries no factory key of its own: the nearest factory banks are tried
         val preferred = recipe.template ?: recipe.a.takeIf { profiles.find(it) != null } ?: IrOptions.AUTO
-        val candidates = templateCandidates(preferred, listOf(-1, -1, -1), nearest, profiles)
-        val (key, fitted) = bestFit(candidates, ir, rate, profiles)
+        val (key, fitted) = search(preferred, listOf(-1, -1, -1), ranked, ir, rate, profiles)
         return finish(key, fitted, source, rate, 1, (ir.size * 1000.0 / rate).toInt(), false,
             target, nearest, profiles, recipe = recipe)
     }
@@ -116,16 +116,31 @@ object IrConversion {
 
     private fun templateCandidates(choice: String?, liveCab: List<Int>, nearest: List<Pair<String, Double>>,
                                    profiles: FactoryProfiles): List<String> {
-        if (choice == IrOptions.AUTO) return nearest.map { it.first }.ifEmpty { listOf("21:5:0") }
+        if (choice == IrOptions.AUTO || choice == IrOptions.EVERY) return nearest.map { it.first }.ifEmpty { listOf("21:5:0") }
         val live = FactoryProfiles.key(liveCab[0], liveCab[1], liveCab[2])
         val key = choice?.takeIf { profiles.find(it) != null } ?: live.takeIf { profiles.find(it) != null } ?: "21:5:0"
         return listOf(if (key in profiles.marginal) "21:5:0" else key)
     }
 
+    /**
+     * How many banks AUTO tries. On 22 real IRs three gave a median error of 2.50 dB, twelve or more
+     * 2.42, and all 285 no better than that; but for one of them none of the nearest three passed
+     * the safety limits, so when that happens the search goes on through the rest.
+     */
+    internal const val AUTO_BANKS = 24
+
+    private fun search(choice: String?, liveCab: List<Int>, ranked: List<Pair<String, Double>>, ir: DoubleArray, rate: Double,
+                       profiles: FactoryProfiles): Pair<String, Fit.Result> {
+        val first = bestFit(templateCandidates(choice, liveCab, if (choice == IrOptions.EVERY) ranked else ranked.take(AUTO_BANKS), profiles), ir, rate, profiles)
+        if (choice != IrOptions.AUTO || first.second.verdict.passed || ranked.size <= AUTO_BANKS) return first
+        return bestFit(ranked.drop(AUTO_BANKS).map { it.first }, ir, rate, profiles).takeIf { it.second.verdict.passed } ?: first
+    }
+
     private fun bestFit(candidates: List<String>, ir: DoubleArray, rate: Double, profiles: FactoryProfiles): Pair<String, Fit.Result> {
         var best: Pair<String, Fit.Result>? = null
-        for (key in candidates) {
-            val r = Fit.fit(profiles.values(key), ir, rate)
+        // the fits are independent; the choice is made in order, so it does not depend on which ends first
+        val fits = candidates.parallelStream().map { Fit.fit(profiles.values(it), ir, rate) }.collect(java.util.stream.Collectors.toList())
+        for ((key, r) in candidates.zip(fits)) {
             val b = best
             if (b == null || (r.verdict.passed && !b.second.verdict.passed) ||
                 (r.verdict.passed == b.second.verdict.passed && r.errorDb < b.second.errorDb)) best = key to r

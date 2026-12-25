@@ -12,7 +12,7 @@ import java.util.concurrent.TimeoutException
 
 /** The raw vendor HID pipe to the pedal: 64-byte reports out, 64-byte reports in. It knows nothing
  *  about the protocol; every method must be called from the single worker thread that opened it. */
-class UsbHidLink(private val manager: UsbManager, private val log: (String) -> Unit) {
+class UsbHidLink(private val manager: UsbManager, private val log: (String) -> Unit) : HidLink {
     private var connection: UsbDeviceConnection? = null
     private var hidInterface: UsbInterface? = null
     private var request: UsbRequest? = null
@@ -34,7 +34,7 @@ class UsbHidLink(private val manager: UsbManager, private val log: (String) -> U
         log("HID ${iface.id}, endpoint ${ep.address}, packet ${ep.maxPacketSize}")
     }
 
-    fun write(bytes: ByteArray) {
+    override fun write(bytes: ByteArray) {
         var count = connection?.controlTransfer(0x21, 9, 0x0200, hidInterface!!.id, bytes, 64, 1000) ?: -1
         if (count < 0 && epOut != null) {
             count = connection?.bulkTransfer(epOut, bytes, bytes.size, 1000) ?: -1
@@ -45,7 +45,7 @@ class UsbHidLink(private val manager: UsbManager, private val log: (String) -> U
 
     /** One report, or null when none arrived within 40 ms. [running] tells a deliberate close
      *  apart from a cable pulled out, which is an error. */
-    fun read(running: Boolean): ByteArray? {
+    override fun read(running: Boolean): ByteArray? {
         if (!queued) { input.clear(); check(request!!.queue(input)) { "Lettura HID non avviata" }; queued = true }
         val result = try { connection!!.requestWait(40) } catch (_: TimeoutException) { return null }
         if (result == null) { if (!running) return null; error("Connessione USB interrotta") }
@@ -56,9 +56,9 @@ class UsbHidLink(private val manager: UsbManager, private val log: (String) -> U
     }
 
     /** Unblocks a pending [read] from another thread. */
-    fun cancel() { runCatching { request?.cancel() } }
+    override fun cancel() { runCatching { request?.cancel() } }
 
-    fun close() {
+    override fun close() {
         runCatching { request?.cancel() }; runCatching { request?.close() }
         hidInterface?.let { runCatching { connection?.releaseInterface(it) } }
         runCatching { connection?.close() }
