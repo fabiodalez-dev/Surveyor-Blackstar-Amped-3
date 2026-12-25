@@ -22,19 +22,37 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
     val customProfiles = customMutable.asStateFlow()
     private val recoveryMutable = MutableStateFlow(readRecoveries())
     val recoveries = recoveryMutable.asStateFlow()
+    private val ampBackupMutable = MutableStateFlow(readAmpBackups())
+    /** AMP memories found in the backups, newest first, each distinct content once per slot. */
+    val ampBackups = ampBackupMutable.asStateFlow()
 
     /** The state captured on the Mac before the first ever write, shipped with the app. */
     fun seedOriginalBackup(text: () -> String) {
         val backup = File(dir, "backup-originale-mac.json")
         if (!backup.exists()) backup.writeText(text())
+        refreshRecoveries()
     }
 
-    private fun readRecoveries(): List<LocalPreset> = dir.listFiles().orEmpty()
+    private fun backupFiles(): List<File> = dir.listFiles().orEmpty()
         .filter { (it.name.startsWith("backup-") || it.name == auditionFile.name) && !it.name.endsWith(".tmp") }
+
+    private fun readRecoveries(): List<LocalPreset> = backupFiles()
         .mapNotNull { file -> runCatching { Recovery.cabPreset(file.name, JSONObject(file.readText())) }.getOrNull() }
         .sortedByDescending { it.id }
 
-    fun refreshRecoveries() { recoveryMutable.value = readRecoveries() }
+    private fun readAmpBackups(): List<AmpBackup> = backupFiles()
+        .flatMap { file -> runCatching { Recovery.ampBackups(file.name, file.lastModified(), JSONObject(file.readText())) }.getOrDefault(emptyList()) }
+        .sortedByDescending { it.at }.distinctBy { it.memory }
+
+    private var backupsSeen: List<Triple<String, Long, Long>>? = null
+    /** Called after every command, so the files are read again only when one appeared, changed or went. */
+    @Synchronized fun refreshRecoveries() {
+        val now = backupFiles().map { Triple(it.name, it.lastModified(), it.length()) }.sortedBy { it.first }
+        if (now == backupsSeen) return
+        recoveryMutable.value = readRecoveries()
+        ampBackupMutable.value = readAmpBackups()
+        backupsSeen = now
+    }
 
     private fun readPresets(): List<LocalPreset> {
         if (!presetsFile.exists()) return emptyList()
@@ -52,9 +70,20 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
         }
     }
 
-    private fun readCustom(): List<CustomProfile> = runCatching {
-        if (!customFile.exists()) emptyList() else CustomProfile.parseList(customFile.readText())
-    }.getOrDefault(emptyList())
+    /** Reads a list one record at a time. A record that does not parse is left out, and the file as
+     *  it was is kept, because the next save would otherwise erase what could not be read. */
+    private fun <R> readRecords(file: File, missing: List<R>, parse: (JSONObject) -> R): List<R> {
+        if (!file.exists()) return missing
+        val text = file.readText()
+        val array = runCatching { JSONArray(text) }.getOrNull()
+        val good = if (array == null) emptyList() else (0 until array.length()).mapNotNull { i -> runCatching { parse(array.getJSONObject(i)) }.getOrNull() }
+        if (array == null || good.size < array.length()) {
+            file.copyTo(File(dir, "backup-invalid-${file.nameWithoutExtension}-${System.nanoTime()}.txt"))
+            log("${file.name}: ${good.size} record validi; il file originale è conservato nel backup")
+        }
+        return good
+    }
+    private fun readCustom(): List<CustomProfile> = readRecords(customFile, emptyList(), CustomProfile::parse)
 
     @Synchronized fun persistPresets(list: List<LocalPreset>) {
         val json = JSONArray(list.map { it.json() }).toString(2)
@@ -65,19 +94,30 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
 
     @Synchronized fun addPreset(p: LocalPreset) = persistPresets(presetsMutable.value + p)
 
-    /** Deleting a preset keeps a copy of the list as it was, so a wrong tap is never final. */
+    private val undoPrefix = "preset-before-change-"
+    private fun keepForUndo(p: LocalPreset) =
+        Recovery.write(File(dir, "$undoPrefix${System.currentTimeMillis()}-${System.nanoTime()}.json"), JSONArray().put(p.json()).toString())
+
+    /** Deleting a preset keeps a copy of it, so a wrong tap is never final. */
     @Synchronized fun deletePreset(id: String) {
-        if (presetsMutable.value.none { it.id == id }) return
-        Recovery.write(File(dir, "presets-before-delete-${System.currentTimeMillis()}.json"), JSONArray(presetsMutable.value.map { it.json() }).toString())
+        val p = presetsMutable.value.firstOrNull { it.id == id } ?: return
+        keepForUndo(p)
         persistPresets(presetsMutable.value.filterNot { it.id == id })
+    }
+    /** Replaces the sound a preset holds and keeps the old one for [undoChange]; name, folder and notes stay. */
+    @Synchronized fun replaceSound(id: String, sound: LocalPreset) {
+        val old = presetsMutable.value.firstOrNull { it.id == id } ?: return
+        keepForUndo(old)
+        persistPresets(presetsMutable.value.map { if (it.id == id) it.copy(amp = sound.amp, cab = sound.cab, ampSlot = sound.ampSlot, dsp = sound.dsp) else it })
     }
     /** Name, folder and notes; amp and cab values never change here. */
     @Synchronized fun updatePreset(id: String, change: (LocalPreset) -> LocalPreset) =
         persistPresets(presetsMutable.value.map { if (it.id == id) change(it).copy(id = it.id, amp = it.amp, cab = it.cab, dsp = it.dsp) else it })
-    /** Restores the list saved by the last delete. */
-    @Synchronized fun undoDelete(): Boolean {
-        val last = dir.listFiles().orEmpty().filter { it.name.startsWith("presets-before-delete-") }.maxByOrNull { it.name } ?: return false
-        persistPresets(LocalPreset.parseList(last.readText()))
+    /** Puts back the last preset deleted or replaced. The others, saved in the meantime included, are not touched. */
+    @Synchronized fun undoChange(): Boolean {
+        val last = dir.listFiles().orEmpty().filter { it.name.startsWith(undoPrefix) && !it.name.endsWith(".tmp") }.maxByOrNull { it.name } ?: return false
+        val p = LocalPreset.parseList(last.readText()).single()
+        persistPresets(if (presetsMutable.value.any { it.id == p.id }) presetsMutable.value.map { if (it.id == p.id) p else it } else presetsMutable.value + p)
         last.delete()
         return true
     }
@@ -86,10 +126,19 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
 
     private val setlistFile = File(dir, "setlists.json")
     private val guitarFile = File(dir, "guitars.json")
-    private val setlistMutable = MutableStateFlow(runCatching { if (setlistFile.exists()) Setlist.parseList(setlistFile.readText()) else emptyList() }.getOrDefault(emptyList()))
+    private val setlistMutable = MutableStateFlow(readRecords(setlistFile, emptyList(), Setlist::parse))
     val setlists = setlistMutable.asStateFlow()
-    private val guitarMutable = MutableStateFlow(runCatching { if (guitarFile.exists()) GuitarProfile.parseList(guitarFile.readText()) else GuitarProfile.presets }.getOrDefault(GuitarProfile.presets))
+    private val guitarMutable = MutableStateFlow(readRecords(guitarFile, GuitarProfile.presets, GuitarProfile::parse))
     val guitars = guitarMutable.asStateFlow()
+    private val venueFile = File(dir, "venues.json")
+    private val venueMutable = MutableStateFlow(readRecords(venueFile, VenueProfile.presets, VenueProfile::parse))
+    val venues = venueMutable.asStateFlow()
+
+    /** The guitar and the room in use, kept across restarts: a crash mid-gig must not change the sound. */
+    private val activeFile = File(dir, "active_corrections.json")
+    fun readActive(key: String): String? = runCatching { JSONObject(activeFile.readText()).optString(key).ifBlank { null } }.getOrNull()
+    @Synchronized fun writeActive(guitar: String?, venue: String?) =
+        Recovery.write(activeFile, JSONObject().put("guitar", guitar ?: "").put("venue", venue ?: "").toString())
 
     @Synchronized fun saveSetlists(list: List<Setlist>) {
         Recovery.write(setlistFile, JSONArray(list.map { it.json() }).toString())
@@ -98,6 +147,10 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
     @Synchronized fun saveGuitars(list: List<GuitarProfile>) {
         Recovery.write(guitarFile, JSONArray(list.map { it.json() }).toString())
         guitarMutable.value = list
+    }
+    @Synchronized fun saveVenues(list: List<VenueProfile>) {
+        Recovery.write(venueFile, JSONArray(list.map { it.json() }).toString())
+        venueMutable.value = list
     }
 
     @Synchronized private fun persistCustom(list: List<CustomProfile>) {
@@ -140,15 +193,18 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
 
     private fun readPrefs(): CabinetPrefs = runCatching {
         if (!prefsFile.exists()) return CabinetPrefs()
-        val o = JSONObject(prefsFile.readText())
-        fun list(key: String) = (o.optJSONArray(key) ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }
-            .filter { Regex("""(1?\d|2[0-3]):[0-5]:[01]|lib:[A-Za-z0-9._-]{1,80}""").matches(it) }
-        CabinetPrefs(list("favorites").take(50), list("recents").take(10), o.optBoolean("levelMatch", false))
+        parsePrefs(JSONObject(prefsFile.readText()))
     }.getOrDefault(CabinetPrefs())
 
+    private fun parsePrefs(o: JSONObject): CabinetPrefs {
+        fun list(key: String) = (o.optJSONArray(key) ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }
+            .filter { Regex("""(1?\d|2[0-3]):[0-5]:[01]|lib:[A-Za-z0-9._-]{1,80}""").matches(it) }
+        return CabinetPrefs(list("favorites").take(50), list("recents").take(10), o.optBoolean("levelMatch", false))
+    }
+    private fun prefsJson(p: CabinetPrefs) = JSONObject().put("favorites", JSONArray(p.favorites)).put("recents", JSONArray(p.recents)).put("levelMatch", p.levelMatch)
+
     @Synchronized private fun persistPrefs(p: CabinetPrefs) {
-        Recovery.write(prefsFile, JSONObject().put("favorites", JSONArray(p.favorites)).put("recents", JSONArray(p.recents))
-            .put("levelMatch", p.levelMatch).toString())
+        Recovery.write(prefsFile, prefsJson(p).toString())
         prefsMutable.value = p
     }
 
@@ -166,6 +222,7 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
 
     /** Writes a backup and reads it back, so a failed disk write stops the caller before the pedal is touched. */
     fun writeBackup(prefix: String, root: JSONObject): File {
+        if (!root.has("created")) root.put("created", System.currentTimeMillis())
         val file = File(dir, "$prefix-${System.nanoTime()}.json")
         val text = root.toString(2)
         Recovery.write(file, text)
@@ -175,6 +232,13 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
     }
 
     fun writeHardwareSnapshot(reports: Map<String, String>) {
+        // every connection reads the six memories: a copy is worth keeping only when something changed
+        val last = dir.listFiles().orEmpty().filter { it.name.startsWith("backup-hardware-") && !it.name.endsWith(".tmp") }.maxByOrNull { it.name }
+        val same = last != null && runCatching {
+            val o = JSONObject(last.readText()).getJSONObject("reports")
+            o.keys().asSequence().associateWith { o.getString(it) } == reports
+        }.getOrDefault(false)
+        if (same) return
         val root = JSONObject().put("device", "AMPED 3").put("created", System.currentTimeMillis()).put("reports", JSONObject(reports as Map<*, *>))
         val file = File(dir, "backup-hardware-${System.currentTimeMillis()}.json")
         Recovery.write(file, root.toString(2)); log("Backup hardware: ${file.name}")
@@ -201,6 +265,8 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
             .put("customProfiles", JSONArray(customMutable.value.map { it.json() }))
             .put("setlists", JSONArray(setlistMutable.value.map { it.json() }))
             .put("guitars", JSONArray(guitarMutable.value.map { it.json() }))
+            .put("venues", JSONArray(venueMutable.value.map { it.json() }))
+            .put("cabinetPrefs", prefsJson(prefsMutable.value))
             .put("hardwareBackups", backups)
         if (auditionFile.exists()) root.put("audition", JSONObject(auditionFile.readText()))
         return root.toString(2)
@@ -228,6 +294,11 @@ class LibraryStore(private val dir: File, private val log: (String) -> Unit) {
         persistPresets(list)
         runCatching { org.json.JSONObject(data).optJSONArray("setlists")?.let { saveSetlists((setlistMutable.value + Setlist.parseList(it.toString())).distinctBy { s -> s.id }) } }
         runCatching { org.json.JSONObject(data).optJSONArray("guitars")?.let { saveGuitars((guitarMutable.value + GuitarProfile.parseList(it.toString())).distinctBy { g -> g.id }) } }
+        runCatching { JSONObject(data).optJSONArray("venues")?.let { a -> saveVenues((venueMutable.value + (0 until minOf(a.length(), 50)).map { VenueProfile.parse(a.getJSONObject(it)) }).distinctBy { v -> v.id }) } }
+        runCatching { JSONObject(data).optJSONObject("cabinetPrefs")?.let { o ->
+            val p = parsePrefs(o); val now = prefsMutable.value
+            persistPrefs(now.copy(favorites = (now.favorites + p.favorites).distinct().take(50), recents = (now.recents + p.recents).distinct().take(8)))
+        } }
         refreshRecoveries()
         return "Importati ${archive.presets.size} preset, ${archive.custom.size} profili custom e ${archive.backups.size} backup; nessuna scrittura USB"
     }

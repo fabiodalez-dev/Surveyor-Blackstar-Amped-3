@@ -123,9 +123,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receive(intent) }
 
-    // keys no view consumed: a page turner or keyboard footswitch, while the stage screen is open
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = Footswitch.handleKey(event) || super.onKeyDown(keyCode, event)
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = Footswitch.handleKey(event) || super.onKeyUp(keyCode, event)
+    // a page turner or keyboard footswitch, while the stage screen is open: taken here, before Compose
+    // would spend arrows, page keys and Enter on moving the focus and pressing whatever holds it
+    @android.annotation.SuppressLint("RestrictedApi")   // public on Activity; only the androidx override is marked
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = Footswitch.handleKey(event) || super.dispatchKeyEvent(event)
 
     private fun share(text: String, subject: String) {
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")

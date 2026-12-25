@@ -24,6 +24,13 @@ object AppPrefs {
     /** Large-button mode of the stage screen locks out everything except next and previous. */
     var stageLocked by mutableStateOf(false)
         private set
+    /** Values are sent while a fader moves; off, only when it is released. */
+    var liveFaders by mutableStateOf(true)
+        private set
+
+    /** The app with the old id is still installed and its library has not been brought over. */
+    var oldAppInstalled by mutableStateOf(false)
+        private set
 
     fun init(context: Context) {
         val p = context.getSharedPreferences("surveyor", Context.MODE_PRIVATE)
@@ -33,11 +40,17 @@ object AppPrefs {
         onboarded = p.getBoolean("onboarded", false)
         keepScreenOn = p.getBoolean("keepScreenOn", true)
         stageLocked = p.getBoolean("stageLocked", false)
+        oldAppInstalled = !p.getBoolean("oldAppSeen", false) &&
+            runCatching { context.packageManager.getPackageInfo(OLD_ID, 0) }.isSuccess
+        liveFaders = p.getBoolean("liveFaders", true)
     }
 
     fun setLanguage(code: String) { lang = code; prefs?.edit { putString("lang", code) } }
     fun finishOnboarding() { onboarded = true; prefs?.edit { putBoolean("onboarded", true) } }
     fun showOnboardingAgain() { onboarded = false; prefs?.edit { putBoolean("onboarded", false) } }
     fun changeKeepScreenOn(on: Boolean) { keepScreenOn = on; prefs?.edit { putBoolean("keepScreenOn", on) } }
+    fun changeLiveFaders(on: Boolean) { liveFaders = on; prefs?.edit { putBoolean("liveFaders", on) } }
+    fun dismissOldApp() { oldAppInstalled = false; prefs?.edit { putBoolean("oldAppSeen", true) } }
+    private const val OLD_ID = "com.example.amped3controller"
     fun changeStageLocked(on: Boolean) { stageLocked = on; prefs?.edit { putBoolean("stageLocked", on) } }
 }

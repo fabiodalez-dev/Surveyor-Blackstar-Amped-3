@@ -1,13 +1,21 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
+}
+
+// The release key stays out of the repository: keystore.properties points at it (see docs/RELEASE.md).
+val signing = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
 }
 
 android {
     namespace = "com.example.amped3controller"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.example.amped3controller"
+        applicationId = "it.fabiodalez.surveyor"
         minSdk = 26
         targetSdk = 36
         versionCode = 14
@@ -15,10 +23,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (signing.getProperty("storeFile") != null) create("release") {
+            storeFile = rootProject.file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword") ?: signing.getProperty("storePassword")
+        }
+    }
     buildTypes {
+        // debug builds install beside the released app, with their own library
+        debug { applicationIdSuffix = ".debug" }
         release {
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // without the key the APK comes out unsigned: never signed with the debug one
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {

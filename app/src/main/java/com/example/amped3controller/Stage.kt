@@ -16,14 +16,14 @@ data class Setlist(val id: String, val name: String, val songs: List<Song>) {
     companion object {
         fun parseList(text: String): List<Setlist> {
             val a = JSONArray(text); require(a.length() <= 200)
-            return (0 until a.length()).map { i ->
-                val o = a.getJSONObject(i)
+            return (0 until a.length()).map { i -> parse(a.getJSONObject(i)) }
+        }
+        fun parse(o: JSONObject): Setlist {
                 val s = o.getJSONArray("songs"); require(s.length() <= 300)
-                Setlist(o.getString("id").take(40), o.getString("name").take(60), (0 until s.length()).map { j ->
+                return Setlist(o.getString("id").take(40), o.getString("name").take(60), (0 until s.length()).map { j ->
                     val x = s.getJSONObject(j)
                     Song(x.getString("title").take(60), x.getString("preset").take(100), x.optString("notes").take(300))
                 })
-            }
         }
     }
 }
@@ -56,12 +56,52 @@ data class GuitarProfile(val id: String, val name: String, val gain: Int = 0, va
         )
         fun parseList(text: String): List<GuitarProfile> {
             val a = JSONArray(text); require(a.length() <= 50)
+            return (0 until a.length()).map { i -> parse(a.getJSONObject(i)) }
+        }
+        fun parse(o: JSONObject): GuitarProfile {
             fun clampAmp(v: Int) = v.coerceIn(-40, 40)
-            return (0 until a.length()).map { i ->
-                val o = a.getJSONObject(i)
-                GuitarProfile(o.getString("id").take(40), o.getString("name").take(40), clampAmp(o.optInt("gain")), clampAmp(o.optInt("bass")),
+            return GuitarProfile(o.getString("id").take(40), o.getString("name").take(40), clampAmp(o.optInt("gain")), clampAmp(o.optInt("bass")),
                     clampAmp(o.optInt("middle")), clampAmp(o.optInt("treble")), clampAmp(o.optInt("presence")), o.optInt("cabHigh").coerceIn(-80, 80))
-            }
         }
     }
+}
+
+/**
+ * What a room asks for, whatever the song: a boomy hall wants less low end and less reverb, a dead
+ * one the opposite. Added on top of every preset loaded, after the guitar's own offsets.
+ *
+ * [bass], [treble], [presence] and [reverb] are AMP steps (0..127); [cabLow] and [cabHigh] are the
+ * outer CabRig EQ bands (0..255, 12.75 steps per dB).
+ */
+data class VenueProfile(val id: String, val name: String, val bass: Int = 0, val treble: Int = 0, val presence: Int = 0,
+                        val reverb: Int = 0, val cabLow: Int = 0, val cabHigh: Int = 0) {
+    fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("bass", bass).put("treble", treble)
+        .put("presence", presence).put("reverb", reverb).put("cabLow", cabLow).put("cabHigh", cabHigh)
+
+    fun ampChanges(amp: List<Int>): Map<Int, Int> = listOf(3 to reverb, 4 to bass, 6 to treble, 8 to presence)
+        .filter { it.second != 0 }.associate { (o, d) -> o to (amp[o] + d).coerceIn(0, 127) }
+    fun cabChanges(cab: List<Int>): Map<Int, Int> = listOf(70 to cabLow, 81 to cabHigh)
+        .filter { it.second != 0 }.associate { (o, d) -> o to (cab[o] + d).coerceIn(0, 255) }
+
+    companion object {
+        /** Starting points, not measurements: a player tunes them at the sound check. */
+        val presets = listOf(
+            VenueProfile("boomy", T("Sala che rimbomba", "Boomy room"), bass = -8, reverb = -12, cabLow = -26),
+            VenueProfile("dead", T("Sala sorda", "Dead room"), treble = 4, reverb = 10, cabHigh = 13),
+            VenueProfile("harsh", T("Impianto aspro", "Harsh PA"), treble = -5, presence = -8, cabHigh = -26),
+        )
+        fun parse(o: JSONObject): VenueProfile {
+            fun amp(k: String) = o.optInt(k).coerceIn(-40, 40)
+            fun cab(k: String) = o.optInt(k).coerceIn(-80, 80)
+            return VenueProfile(o.getString("id").take(40), o.getString("name").take(40), amp("bass"), amp("treble"), amp("presence"), amp("reverb"), cab("cabLow"), cab("cabHigh"))
+        }
+    }
+}
+
+/** A preset with the guitar's offsets and then the room's added; what the preset stores is untouched. */
+fun LocalPreset.corrected(guitar: GuitarProfile?, venue: VenueProfile?): LocalPreset {
+    val a = amp.toMutableList(); val c = cab.toMutableList()
+    guitar?.let { g -> g.ampChanges(a).forEach { (o, v) -> a[o] = v }; g.cabChanges(c).forEach { (o, v) -> c[o] = v } }
+    venue?.let { r -> r.ampChanges(a).forEach { (o, v) -> a[o] = v }; r.cabChanges(c).forEach { (o, v) -> c[o] = v } }
+    return copy(amp = a, cab = c)
 }

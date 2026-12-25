@@ -36,6 +36,9 @@ import java.util.Locale
     LaunchedEffect(conversion) { conversion?.let { name = it.source.substringBeforeLast('.').take(60) } }
     var scrivendo by remember { mutableStateOf<String?>(null) }
 
+    var deleting by remember { mutableStateOf<CustomProfile?>(null) }
+    deleting?.let { p -> ConfirmDialog(p.name, T("Eliminare il profilo dal telefono? Se ti serve ancora, esportalo prima.", "Delete the profile from the phone? Export it first if you may need it."), T("Elimina", "Delete"), { deleting = null }) { c.deleteCustom(p.id) } }
+
     CabLabSection(s, c, actions)
 
     Section(T("Profili da risposta all'impulso", "Profiles from an impulse response"))
@@ -67,9 +70,9 @@ import java.util.Locale
     }
     Slider(value=options.lengthMs.toFloat(), onValueChange={ c.irOptions.value = options.copy(lengthMs = it.toInt()) }, valueRange=20f..Fit.MAX_MS.toFloat(), steps=14,
         colors=SliderDefaults.colors(thumbColor=Red, activeTrackColor=Red))
-    Choices(T("Banco di poli", "Pole bank"), when (options.template) { null -> 0; IrOptions.AUTO -> 1; else -> 2 },
-        listOf(T("Il più vicino (consigliato)", "Nearest (recommended)") to 1, T("Cassa caricata", "Loaded cabinet") to 0, T("Scelto…", "Chosen…") to 2), true) {
-        c.irOptions.value = options.copy(template = when (it) { 0 -> null; 1 -> IrOptions.AUTO; else -> options.template?.takeIf { t -> t != IrOptions.AUTO } ?: "21:0:0" })
+    Choices(T("Banco di poli", "Pole bank"), when (options.template) { null -> 0; IrOptions.AUTO -> 1; IrOptions.EVERY -> 3; else -> 2 },
+        listOf(T("Automatico (consigliato)", "Automatic (recommended)") to 1, T("Tutte le casse (lento)", "Every cabinet (slow)") to 3, T("Cassa caricata", "Loaded cabinet") to 0, T("Scelto…", "Chosen…") to 2), true) {
+        c.irOptions.value = options.copy(template = when (it) { 0 -> null; 1 -> IrOptions.AUTO; 3 -> IrOptions.EVERY; else -> options.template?.takeIf { t -> t != IrOptions.AUTO && t != IrOptions.EVERY } ?: "21:0:0" })
     }
     Row(verticalAlignment=Alignment.CenterVertically) {
         Checkbox(checked=options.freePoles, onCheckedChange={ c.irOptions.value = options.copy(freePoles = it) })
@@ -77,14 +80,14 @@ import java.util.Locale
     }
     if (options.freePoles) Text(T("Sposta anche i poli dei filtri: in prova su 150 IR l'errore medio scende da 2,1 a 1,6 dB. I poli non sono più quelli di una cassa Blackstar, quindi la stabilità si affida solo ai controlli. Non ancora provata sulla pedaliera: il primo ascolto parte comunque al livello minimo.",
         "Moves the filter poles too: on 150 IRs the median error drops from 2.1 to 1.6 dB. The poles are no longer a Blackstar cabinet's, so stability rests on the checks alone. Not yet tried on the pedal: the first listen still starts at the minimum level."), color=Red, fontSize=11.sp)
-    if (options.template != null && options.template != IrOptions.AUTO) CabinetPicker(T("Banco di poli", "Pole bank"), options.template!!) { c.irOptions.value = options.copy(template = it) }
+    if (options.template != null && options.template != IrOptions.AUTO && options.template != IrOptions.EVERY) CabinetPicker(T("Banco di poli", "Pole bank"), options.template!!) { c.irOptions.value = options.copy(template = it) }
 
     Row(Modifier.fillMaxWidth().padding(top=6.dp), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick=actions.importIr,enabled=!s.busy,modifier=Modifier.weight(1f)) { Text(T("Converti un WAV", "Convert a WAV")) }
-        OutlinedButton(onClick=actions.importIrs,enabled=!s.busy,modifier=Modifier.weight(1f)) { Text(T("Più WAV in lotto", "Several WAVs")) }
+        OutlinedButton(onClick=actions.importIr,enabled=!s.computing,modifier=Modifier.weight(1f)) { Text(T("Converti un WAV", "Convert a WAV")) }
+        OutlinedButton(onClick=actions.importIrs,enabled=!s.computing,modifier=Modifier.weight(1f)) { Text(T("Più WAV in lotto", "Several WAVs")) }
     }
     c.lastIrName?.let { last ->
-        TextButton(onClick={ c.reconvertIr(options) }, enabled=!s.busy) { Text(T("Riconverti \"$last\" con queste opzioni", "Reconvert \"$last\" with these options"), fontSize=12.sp) }
+        TextButton(onClick={ c.reconvertIr(options) }, enabled=!s.computing) { Text(T("Riconverti \"$last\" con queste opzioni", "Reconvert \"$last\" with these options"), fontSize=12.sp) }
     }
     if (batch.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(top=6.dp).background(Panel,RoundedCornerShape(8.dp)).padding(10.dp)) {
         Text(T("Lotto", "Batch").uppercase(), color=Muted, fontSize=11.sp, fontWeight=FontWeight.Bold, letterSpacing=1.4.sp)
@@ -211,7 +214,7 @@ import java.util.Locale
                 Chip(T("Nel lab", "In the lab"), false) { c.labRecipe.value = profile.recipe ?: Recipe("custom:${profile.id}") }
                 if (saved.size >= 2) { Chip("A", abA == profile.id) { abA = profile.id }; Chip("B", abB == profile.id) { abB = profile.id } }
                 Chip(T("Già in un banco…", "Already in a slot…"), false) { confirmingCustom = profile; existingSlot = if (s.cabSlot in 1..3) s.cabSlot else 1 }
-                Chip(T("Elimina", "Delete"), false) { c.deleteCustom(profile.id) }
+                Chip(T("Elimina", "Delete"), false) { deleting = profile }
             }
             if (mine && editing == profile.id) Column(Modifier.fillMaxWidth().padding(top=6.dp).background(Panel,RoundedCornerShape(8.dp)).padding(10.dp)) {
                 OutlinedTextField(value=editName,onValueChange={editName=it.take(60)},label={Text(T("Nome", "Name"))},singleLine=true,modifier=Modifier.fillMaxWidth())
